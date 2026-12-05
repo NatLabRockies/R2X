@@ -877,8 +877,7 @@ def ensure_source_conflicts_resolved(context: PluginContext) -> None:
             target_name = display_name_index.get(gen.name, gen.name)
             candidates = target_gens_by_name.get(target_name, [])
             for target_gen in list(candidates):
-                ext = getattr(target_gen, "ext", {}) or {}
-                if ext.get("sienna_type") != "Source":
+                if target_gen.uuid == gen.uuid:
                     target_system.remove_component(target_gen)
                     candidates.remove(target_gen)
                     removed += 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
 from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
@@ -13,6 +14,7 @@ from r2x_plexos.models import (
     PLEXOSGenerator,
     PLEXOSInterface,
     PLEXOSLine,
+    PLEXOSMembership,
     PLEXOSNode,
     PLEXOSReserve,
 )
@@ -271,18 +273,27 @@ def _make_source_component(bus: ACBus, name: str = "SRC1", available: bool = Tru
     )
 
 
-def test_source_translates_to_plexos_generator():
+@pytest.mark.parametrize(
+    ("ext", "expected_name"),
+    [
+        ({}, "SRC1_b2b"),
+        ({"unit_name": "B2B Unit"}, "B2B Unit_b2b"),
+        ({"plant_name": "B2B Plant"}, "B2B Plant_b2b"),
+    ],
+)
+def test_source_translates_to_plexos_generator(ext, expected_name):
     """A Source component should become a PLEXOSGenerator with category 'source_b2b'."""
     source = _build_source_system()
     bus2 = next(b for b in source.get_components(ACBus) if b.name == "Bus-2")
     src = _make_source_component(bus2, name="SRC1")
+    src.ext = ext
     source.add_component(src)
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
     generators = {g.name: g for g in result.get_components(PLEXOSGenerator)}
-    assert "SRC1" in generators
-    gen = generators["SRC1"]
+    assert "SRC1" not in generators
+    gen = generators[expected_name]
     assert gen.category == "source_b2b"
     # max_capacity = active_power_limits.max (1.0 pu) * base_power (200 MVA) = 200 MW
     assert gen.max_capacity == 200.0
@@ -299,8 +310,8 @@ def test_unavailable_source_has_units_zero():
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
     generators = {g.name: g for g in result.get_components(PLEXOSGenerator)}
-    assert "SRC_OFF" in generators
-    assert generators["SRC_OFF"].units == 0
+    assert "SRC_OFF_b2b" in generators
+    assert generators["SRC_OFF_b2b"].units == 0
 
 
 def test_source_gets_node_membership():
@@ -309,15 +320,34 @@ def test_source_gets_node_membership():
     bus2 = next(b for b in source.get_components(ACBus) if b.name == "Bus-2")
     src = _make_source_component(bus2, name="SRC1")
     source.add_component(src)
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            [100.0, 120.0],
+            name="max_active_power",
+            initial_timestamp=datetime(2026, 1, 1),
+            resolution=timedelta(hours=1),
+        ),
+        src,
+    )
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
     generators = {g.name: g for g in result.get_components(PLEXOSGenerator)}
-    assert "SRC1" in generators
+    gen = generators["SRC1_b2b"]
+    memberships = result.get_supplemental_attributes(PLEXOSMembership)
+    assert any(m.parent_object == gen and m.child_object.name == bus2.name for m in memberships)
+    series = result.list_time_series(gen, name="max_active_power")
+    assert len(series) == 1
+    assert list(series[0].data) == [100.0, 120.0]
 
 
-def test_source_conflict_resolution_removes_unavailable_generator():
-    """When a Source and an available=False generator share the same name, the generator is removed."""
+@pytest.mark.parametrize("with_timeseries", [False, True])
+def test_source_conflict_resolution_removes_unavailable_generator(tmp_path, with_timeseries):
+    """A superseded generator cannot reappear in the serialized export."""
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
     source = _build_source_system()
     bus2 = next(b for b in source.get_components(ACBus) if b.name == "Bus-2")
 
@@ -353,13 +383,82 @@ def test_source_conflict_resolution_removes_unavailable_generator():
     # Add a Source with the same name.
     src = _make_source_component(bus2, name="CONFLICT")
     source.add_component(src)
+    if with_timeseries:
+        source.add_time_series(
+            SingleTimeSeries.from_array(
+                [100.0, 120.0],
+                name="max_active_power",
+                initial_timestamp=datetime(2026, 1, 1),
+                resolution=timedelta(hours=1),
+            ),
+            src,
+        )
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
-    # Only one PLEXOSGenerator named "CONFLICT" should remain — the one from Source.
-    conflict_gens = [g for g in result.get_components(PLEXOSGenerator) if g.name == "CONFLICT"]
+    # Only the renamed Source should remain; the unavailable thermal is superseded.
+    conflict_gens = [
+        g for g in result.get_components(PLEXOSGenerator) if g.name in {"CONFLICT", "CONFLICT_b2b"}
+    ]
     assert len(conflict_gens) == 1
+    assert conflict_gens[0].name == "CONFLICT_b2b"
     assert conflict_gens[0].category == "source_b2b"
+    assert conflict_gens[0].uuid == src.uuid
+    if with_timeseries:
+        assert list(result.list_time_series(conflict_gens[0], name="max_active_power")[0].data) == [
+            100.0,
+            120.0,
+        ]
+    stale_memberships = [
+        membership
+        for membership in result.get_supplemental_attributes(PLEXOSMembership)
+        if any(
+            isinstance(endpoint, PLEXOSGenerator) and endpoint.uuid == conflicting_gen.uuid
+            for endpoint in (membership.parent_object, membership.child_object)
+        )
+    ]
+    assert stale_memberships == []
+    result.to_json(tmp_path / "translated.json")
+    result = System.from_json(tmp_path / "translated.json")
+    assert len([g for g in result.get_components(PLEXOSGenerator) if g.name == "CONFLICT_b2b"]) == 1
+    restored = result.get_component(PLEXOSGenerator, "CONFLICT_b2b")
+    assert restored.uuid == src.uuid
+    if with_timeseries:
+        assert list(result.list_time_series(restored, name="max_active_power")[0].data) == [100.0, 120.0]
+    assert any(
+        m.parent_object.uuid == restored.uuid and m.child_object.name == bus2.name
+        for m in result.get_supplemental_attributes(PLEXOSMembership)
+    )
+    exporter = PLEXOSExporter.from_context(
+        PluginContext(system=result, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    )
+    exporter.on_export().unwrap()
+    rows = exporter.db._db.fetchall(
+        """
+        SELECT p.name, d.value FROM t_data d
+        JOIN t_property p ON p.property_id = d.property_id
+        JOIN t_membership m ON m.membership_id = d.membership_id
+        JOIN t_object o ON o.object_id = m.child_object_id
+        WHERE o.name = ? AND m.parent_class_id = 1
+        """,
+        ("CONFLICT_b2b",),
+    )
+    for property_name, expected in (
+        ("Units", 1.0),
+        ("Max Capacity", 200.0),
+        ("Rating", 0.0 if with_timeseries else 200.0),
+    ):
+        values = [float(value) for name, value in rows if name == property_name]
+        assert values == [expected]
+
+
+def test_unavailable_generator_without_matching_source_remains_in_translation():
+    source = _build_source_system()
+    source.get_component(ThermalStandard, "THERM1").available = False
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSGenerator, "THERM1").units == 0
 
 
 def _make_ie_cost(
@@ -420,8 +519,8 @@ def test_source_offer_curves_populate_plexos_fields():
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
     generators = {g.name: g for g in result.get_components(PLEXOSGenerator)}
-    assert "SRC_CURVE" in generators
-    gen = generators["SRC_CURVE"]
+    assert "SRC_CURVE_b2b" in generators
+    gen = generators["SRC_CURVE_b2b"]
 
     # max_capacity falls back to import curve extent (200 MW)
     assert gen.max_capacity == 200.0
@@ -433,6 +532,35 @@ def test_source_offer_curves_populate_plexos_fields():
     # pump bid bands from export_offer_curves
     assert gen.pump_bid_price == {1: 40.0, 2: 20.0, 3: 10.0, 4: 5.0}
     assert gen.pump_bid_quantity == {1: 100.0, 2: 5.0, 3: 15.0, 4: 80.0}
+
+
+def test_source_equal_offer_bands_survive_translation_and_serialization(tmp_path):
+    source = _build_source_system()
+    bus = next(b for b in source.get_components(ACBus) if b.name == "Bus-2")
+    src = _make_source_component(bus, name="SRC_CURVE")
+    src.operation_cost = _make_ie_cost(
+        import_power=[0.0, 50.0, 100.0, 250.0],
+        import_price=[41.918, 45.384, 45.384],
+        export_power=[0.0, 50.0, 100.0, 250.0],
+        export_price=[45.93, 42.4475, 42.4475],
+    )
+    source.add_component(src)
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    expected_bands = {
+        "offer_quantity": {1: 50.0, 2: 50.0, 3: 150.0},
+        "offer_price": {1: 41.918, 2: 45.384, 3: 45.384},
+        "pump_bid_quantity": {1: 50.0, 2: 50.0, 3: 150.0},
+        "pump_bid_price": {1: 45.93, 2: 42.4475, 3: 42.4475},
+    }
+    translated = result.get_component(PLEXOSGenerator, "SRC_CURVE_b2b")
+    for field, expected in expected_bands.items():
+        assert getattr(translated, field) == expected
+
+    result.to_json(tmp_path / "translated.json")
+    result = System.from_json(tmp_path / "translated.json")
+    restored = result.get_component(PLEXOSGenerator, "SRC_CURVE_b2b")
+    for field, expected in expected_bands.items():
+        assert getattr(restored, field) == expected
 
 
 def test_generator_description_is_exported_to_t_object(tmp_path):

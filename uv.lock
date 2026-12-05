@@ -1041,7 +1041,7 @@ wheels = [
 
 [[package]]
 name = "r2x-plexos-to-sienna"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "packages/r2x-plexos-to-sienna" }
 dependencies = [
     { name = "r2x-core" },
@@ -1071,7 +1071,7 @@ wheels = [
 
 [[package]]
 name = "r2x-reeds-to-plexos"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "packages/r2x-reeds-to-plexos" }
 dependencies = [
     { name = "r2x-core" },
@@ -1088,7 +1088,7 @@ requires-dist = [
 
 [[package]]
 name = "r2x-reeds-to-sienna"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "packages/r2x-reeds-to-sienna" }
 dependencies = [
     { name = "r2x-core" },
@@ -1117,7 +1117,7 @@ wheels = [
 
 [[package]]
 name = "r2x-sienna-to-plexos"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "packages/r2x-sienna-to-plexos" }
 dependencies = [
     { name = "r2x-core" },

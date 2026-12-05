@@ -435,9 +435,10 @@ def _build_generator_display_name_index(context: PluginContext) -> dict[str, str
     2. ext["plant_name"] — deduplicated with _1, _2, ... suffixes when shared
     3. original component name — same dedup logic as plant_name
 
+    Source (B2B) display names end in ``_b2b``.
+
     Generators with ``available=False`` that share a name with a ``Source``
-    component are excluded from this index because ``ensure_source_conflicts_resolved``
-    will remove them from the target system.
+    component are excluded from this index because they are skipped during translation.
     """
     cached = _get_context_cache(context).get("generator_display_name_index")
     if cached is not None:
@@ -478,6 +479,10 @@ def _build_generator_display_name_index(context: PluginContext) -> dict[str, str
             for i, orig in enumerate(sorted(orig_names), start=1):
                 result[orig] = f"{display}_{i}"
 
+    for orig in source_names_set:
+        if orig in result:
+            result[orig] = f"{result[orig]}_b2b"
+
     # Detect collision where different original names ended up with the same display name
     # Renumber those with suffixes to ensure uniqueness, and log a warning
     display_to_origs: dict[str, list[str]] = defaultdict(list)
@@ -492,7 +497,11 @@ def _build_generator_display_name_index(context: PluginContext) -> dict[str, str
                 len(orig_names),
             )
             for i, orig in enumerate(sorted(orig_names), start=1):
-                result[orig] = f"{display}_{i}"
+                result[orig] = (
+                    f"{display.removesuffix('_b2b')}_{i}_b2b"
+                    if orig in source_names_set
+                    else f"{display}_{i}"
+                )
 
     _get_context_cache(context)["generator_display_name_index"] = result
     return result
@@ -2163,6 +2172,28 @@ def get_generator_name(source_component: object, context: PluginContext) -> Resu
     index = _build_generator_display_name_index(context)
     orig_name = getattr(source_component, "name", "")
     return Ok(index.get(orig_name, orig_name))
+
+
+@getter
+def should_translate_generator(
+    source_component: object, context: PluginContext[Any]
+) -> Result[bool, ValueError]:
+    """Skip unavailable generators superseded by a same-named Source before creating target objects."""
+    cache = _get_context_cache(context)
+    if "source_component_names" not in cache:
+        cache["source_component_names"] = {
+            source.name for source in _source_system(context).get_components(Source)
+        }
+    should_translate = (
+        bool(getattr(source_component, "available", True))
+        or getattr(source_component, "name", "") not in cache["source_component_names"]
+    )
+    if not should_translate:
+        logger.info(
+            "Skipping unavailable generator '{}' superseded by a same-named Source.",
+            getattr(source_component, "name", ""),
+        )
+    return Ok(should_translate)
 
 
 @getter

@@ -426,7 +426,8 @@ def test_sienna_to_plexos_executes_full_pipeline(monkeypatch, tmp_path):
     monkeypatch.setattr(translation_module, "System", FakeSystem)
     monkeypatch.setattr(translation_module, "create_in_memory_db", lambda: object())
     monkeypatch.setattr(translation_module, "TimeSeriesManager", lambda *args, **kwargs: object())
-    monkeypatch.setattr(translation_module.Rule, "from_records", lambda records: ["rule"])
+    rule = translation_module.Rule(source_type="Fake", target_type="Fake", version=1)
+    monkeypatch.setattr(translation_module.Rule, "from_records", lambda records: [rule])
     monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda _ctx: calls.append("apply"))
 
     monkeypatch.setattr(translation_module, "ensure_reserve_time_series", _mark("reserve_ts"))

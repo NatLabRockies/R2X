@@ -13,6 +13,12 @@ Sienna system. The public `sienna_to_plexos(system, config)` function returns
 a target system; the PLEXOS exporter writes native output files. Parsing,
 translation, and export are separate steps.
 
+Translated Sienna `Source` (B2B) generators have `_b2b` appended to their display
+names. Their node memberships and time-series attachments use the renamed target.
+An unavailable generator superseded by a same-named `Source` is skipped before
+target objects are created, preventing duplicate properties after serialization
+and export. Unavailable generators without a matching `Source` are retained.
+
 ## Install
 
 In an activated Python environment supported by this package:
