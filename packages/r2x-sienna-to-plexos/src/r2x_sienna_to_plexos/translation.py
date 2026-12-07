@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from importlib.resources import files
 from typing import Any, cast
 
@@ -9,8 +10,11 @@ from infrasys.time_series_models import TimeSeriesStorageType
 from infrasys.utils.sqlite import create_in_memory_db
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
+from r2x_core.rules import AllOfFilter, GetterFilter
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 
+from .getters import should_translate_generator
+from .getters_mappings import SOURCE_GENERATOR_TYPES
 from .getters_utils import (
     ensure_battery_node_memberships,
     ensure_deduplicate_lines,
@@ -46,7 +50,24 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     context = PluginContext(source_system=system, config=config)
     rules_path = files("r2x_sienna_to_plexos.config") / "rules.json"
     rules = Rule.from_records(json.loads(rules_path.read_text()))
-    context.rules = tuple(rules)
+    generator_types = {component_type.__name__ for component_type in SOURCE_GENERATOR_TYPES} - {"Source"}
+    generator_filter = GetterFilter(kind="getter", getter=should_translate_generator, op="eq", values=[True])
+    context.rules = tuple(
+        replace(
+            rule,
+            filter=(
+                AllOfFilter(kind="all_of", filters=[rule.filter, generator_filter])
+                if rule.filter is not None
+                else generator_filter
+            ),
+        )
+        if rule.system == "source"
+        and isinstance(rule.source_type, str)
+        and rule.source_type in generator_types
+        and rule.target_type == "PLEXOSGenerator"
+        else rule
+        for rule in rules
+    )
 
     source_system = cast(Any, context.source_system)
     tmp_ts_dir = source_system.get_time_series_directory()
