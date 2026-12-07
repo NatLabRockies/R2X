@@ -300,6 +300,31 @@ def test_source_translates_to_plexos_generator(ext, expected_name):
     assert gen.units == 1  # available=True
 
 
+def test_generator_display_names_avoid_existing_and_assigned_names():
+    from r2x_sienna_to_plexos.getters import _build_generator_display_name_index
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    bus = next(b for b in source.get_components(ACBus) if b.name == "Bus-2")
+    thermal = source.get_component(ThermalStandard, "THERM1")
+    thermal.ext = {"unit_name": "X_b2b"}
+    for name, unit_name in (("a", "X"), ("c", "X_1"), ("d", "X_2"), ("e", "X")):
+        component = _make_source_component(bus, name=name)
+        component.ext = {"unit_name": unit_name}
+        source.add_component(component)
+
+    names = _build_generator_display_name_index(
+        PluginContext(source_system=source, config=SiennaToPlexosConfig())
+    )
+
+    assert names["c"] == "X_1_b2b"
+    assert names["d"] == "X_2_b2b"
+    assert names["a"] == "X_3_b2b"
+    assert names["e"] == "X_4_b2b"
+    assert len(names.values()) == len(set(names.values()))
+
+
 def test_unavailable_source_has_units_zero():
     """A Source with available=False should have units=0 in the PLEXOS generator."""
     source = _build_source_system()

@@ -489,6 +489,7 @@ def _build_generator_display_name_index(context: PluginContext) -> dict[str, str
     for orig, display in result.items():
         display_to_origs[display].append(orig)
 
+    reserved_names = set(result.values())
     for display, orig_names in display_to_origs.items():
         if len(orig_names) > 1:
             logger.warning(
@@ -496,12 +497,19 @@ def _build_generator_display_name_index(context: PluginContext) -> dict[str, str
                 display,
                 len(orig_names),
             )
-            for i, orig in enumerate(sorted(orig_names), start=1):
-                result[orig] = (
-                    f"{display.removesuffix('_b2b')}_{i}_b2b"
-                    if orig in source_names_set
-                    else f"{display}_{i}"
-                )
+            for orig in sorted(orig_names):
+                i = 1
+                while True:
+                    candidate = (
+                        f"{display.removesuffix('_b2b')}_{i}_b2b"
+                        if orig in source_names_set
+                        else f"{display}_{i}"
+                    )
+                    if candidate not in reserved_names:
+                        break
+                    i += 1
+                result[orig] = candidate
+                reserved_names.add(candidate)
 
     _get_context_cache(context)["generator_display_name_index"] = result
     return result
