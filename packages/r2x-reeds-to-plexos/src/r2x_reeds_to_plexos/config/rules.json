@@ -140,7 +140,6 @@
     },
     "getters": {
       "units": "get_component_units",
-      "fom_charge": "generator_fom_cost_per_kw",
       "min_stable_level": "min_stable_level_mw",
       "min_up_time": "min_up_time_hours",
       "min_down_time": "min_down_time_hours",

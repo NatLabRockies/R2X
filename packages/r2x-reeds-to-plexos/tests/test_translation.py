@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from plexosdb import PlexosDB
 from plexosdb.enums import ClassEnum
 from r2x_plexos import PLEXOSConfig, PLEXOSExporter
@@ -15,6 +16,7 @@ from r2x_plexos.models import (
 )
 from r2x_reeds.models import (
     FromTo_ToFrom,
+    ReEDSConsumingTechnology,
     ReEDSInterface,
     ReEDSRegion,
     ReEDSReserve,
@@ -164,6 +166,40 @@ def test_reeds_to_plexos_translates_interface():
 
     interfaces = list(result.get_components(PLEXOSInterface))
     assert len(interfaces) >= 1
+
+
+@pytest.mark.parametrize(("fom_cost", "expected"), [(12.5, 12.5), (None, 0.0)])
+def test_consuming_technology_fom_cost_is_already_per_kw(tmp_path, fom_cost, expected):
+    source = System(name="consuming-technology", auto_add_composed_components=True)
+    region = ReEDSRegion(name="p1", transmission_region="WECC")
+    source.add_component(region)
+    source.add_component(
+        ReEDSConsumingTechnology(
+            name="h2-p1",
+            region=region,
+            technology="h2",
+            capacity=50.0,
+            electricity_efficiency=1.0,
+            fom_cost=fom_cost,
+        )
+    )
+
+    target = reeds_to_plexos(source, config=ReedsToPlexosConfig())
+    generator = target.get_component(PLEXOSGenerator, "h2-p1")
+    assert generator.fom_charge == expected
+
+    if fom_cost is not None:
+        exporter = PLEXOSExporter.from_context(
+            PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+        )
+        exporter.on_export().unwrap()
+        database = PlexosDB.from_xml(tmp_path / "default_2030.xml")
+        properties = database.get_object_properties(
+            ClassEnum.Generator, generator.name, property_names="FO&M Charge"
+        )
+        assert len(properties) == 1
+        assert float(properties[0]["value"]) == expected
+        assert properties[0]["unit"] == "$/kW/yr"
 
 
 def test_power_costs_convert_once_to_plexos_per_kw_units(tmp_path):
