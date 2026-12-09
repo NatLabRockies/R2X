@@ -38,6 +38,7 @@ from r2x_sienna.models import (
     PowerLoad,
     RenewableDispatch,
     RenewableNonDispatch,
+    ThermalMultiStart,
     ThermalStandard,
     TransmissionInterface,
     TwoTerminalGenericHVDCLine,
@@ -440,6 +441,34 @@ def test_plexos_to_sienna_translates_generator():
     assert gen.bus is not None
     assert gen.bus.name == "NODE1"
     assert gen.must_run is False
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"),
+    [("gas-cc", ThermalStandard), ("thermal-multi-start", ThermalMultiStart)],
+)
+@pytest.mark.parametrize(("commit", "expected"), [(-1, False), (0, False), (1, True)])
+def test_plexos_to_sienna_translates_generator_commit(category, target_type, commit, expected):
+    source = _build_source_system()
+    generator = next(source.get_components(PLEXOSGenerator))
+    generator.category = category
+    generator.commit = commit
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    assert result.get_component(target_type, "GEN1").must_run is expected
+
+
+@pytest.mark.parametrize("category", ["gas-cc", "thermal-multi-start"])
+def test_plexos_to_sienna_rejects_partial_commitment(category):
+    source = _build_source_system()
+    generator = next(source.get_components(PLEXOSGenerator))
+    generator.category = category
+    generator.units = 3
+    generator.commit = 1
+
+    with pytest.raises(ValueError, match=r"Partial must-run units.*GEN1"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
 
 
 def test_plexos_generator_time_series_attaches_to_sienna_generator():

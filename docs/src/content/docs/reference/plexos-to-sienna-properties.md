@@ -101,6 +101,11 @@ load's `active_power` time series.
 
 Generator `category` selects the row family; see the category diagram and
 family details in [PLEXOS to Sienna](/R2X/how-to/plexos-to-sienna/).
+For thermal generators, `must_run` is true when the greater of `Must-Run Units`
+and `Commit` is positive. `Commit = -1` means commitment is optimized and
+does not itself require a unit to run. A positive requirement smaller than
+`Units` cannot be represented by Sienna's whole-generator boolean and raises
+an error.
 
 ## Other Components
 
