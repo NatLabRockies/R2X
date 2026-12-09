@@ -204,8 +204,8 @@ def test_basic_getters_return_values(tmp_path):
 
     # Storage energy/cost
     assert getters.storage_energy_from_duration_or_explicit(objs["storage"], context).unwrap() == 35.0
-    assert getters.storage_capital_cost_power(objs["storage"], context).unwrap() == 100.0
-    assert getters.storage_fom_cost_power(objs["storage"], context).unwrap() == 2.0
+    assert getters.storage_capital_cost_power(objs["storage"], context).unwrap() == 0.1
+    assert getters.storage_fom_cost_power(objs["storage"], context).unwrap() == 0.002
 
     # Hydro getters
     assert getters.hydro_min_flow(objs["hydro"], context).unwrap() == 0.0
@@ -241,6 +241,50 @@ def test_basic_getters_return_values(tmp_path):
         getters.reeds_membership_storage_child_tail_storage(objs["storage"], context).unwrap().name
         == "BAT1_tail"
     )
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value", "expected"),
+    [
+        ("fom_cost", 12000.0, 12.0),
+        ("fom_cost", 5000.0, 5.0),
+        ("fom_cost", 0.0, 0.0),
+        ("fom_cost", None, 0.0),
+        ("capital_cost", 200000.0, 200.0),
+        ("capital_cost", 0.0, 0.0),
+        ("capital_cost", None, 0.0),
+    ],
+)
+def test_power_cost_getters_convert_usd_per_mw_to_usd_per_kw(
+    tmp_path, attribute: str, value: float | None, expected: float
+):
+    context = make_context(tmp_path)
+    if attribute == "capital_cost":
+        storage = SimpleNamespace(capital_cost=value)
+        assert getters.storage_capital_cost_power(storage, context).unwrap() == expected
+        return
+
+    storage = ReEDSStorage(
+        name="BAT",
+        region=ReEDSRegion(name="R1"),
+        technology="battery",
+        capacity=10.0,
+        storage_duration=4.0,
+        round_trip_efficiency=0.85,
+        **{attribute: value},
+    )
+
+    assert getters.storage_fom_cost_power(storage, context).unwrap() == expected
+    generator = ReEDSThermalGenerator(
+        name="GEN",
+        region=storage.region,
+        technology="gas",
+        capacity=10.0,
+        heat_rate=9.5,
+        fuel_type="gas",
+        fom_cost=value,
+    )
+    assert getters.generator_fom_cost_per_kw(generator, context).unwrap() == expected
 
 
 def test_ramp_rate_getters_convert_fraction_per_minute_to_mw_per_minute(tmp_path):

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from plexosdb import PlexosDB
+from plexosdb.enums import ClassEnum
+from r2x_plexos import PLEXOSConfig, PLEXOSExporter
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSGenerator,
@@ -24,7 +27,7 @@ from r2x_reeds.models.enums import ReserveDirection, ReserveType
 from r2x_reeds_to_plexos.plugin_config import ReedsToPlexosConfig
 from r2x_reeds_to_plexos.translation import reeds_to_plexos
 
-from r2x_core import System
+from r2x_core import PluginContext, System
 
 
 def _build_source_system():
@@ -161,3 +164,64 @@ def test_reeds_to_plexos_translates_interface():
 
     interfaces = list(result.get_components(PLEXOSInterface))
     assert len(interfaces) >= 1
+
+
+def test_power_costs_convert_once_to_plexos_per_kw_units(tmp_path):
+    source = System(name="power-cost-source", auto_add_composed_components=True)
+    region = ReEDSRegion(name="p1", transmission_region="WECC")
+    source.add_component(region)
+    source.add_component(
+        ReEDSThermalGenerator(
+            name="thermal-p1",
+            region=region,
+            category="gas",
+            technology="gas",
+            capacity=100.0,
+            heat_rate=9.5,
+            fuel_type="gas",
+            fom_cost=12000.0,
+        )
+    )
+    source.add_component(
+        ReEDSStorage(
+            name="battery-p1",
+            region=region,
+            category="battery",
+            technology="battery",
+            capacity=50.0,
+            storage_duration=4.0,
+            round_trip_efficiency=0.85,
+            fom_cost=5000.0,
+            capital_cost=200000.0,
+        )
+    )
+
+    target = reeds_to_plexos(source, config=ReedsToPlexosConfig())
+    generator = next(target.get_components(PLEXOSGenerator))
+    battery = next(target.get_components(PLEXOSBattery))
+    assert generator.fom_charge == 12.0
+    assert battery.fom_charge == 5.0
+    assert battery.build_cost == 200.0
+
+    exporter = PLEXOSExporter.from_context(
+        PluginContext(
+            system=target,
+            config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)),
+        )
+    )
+    exporter.on_export().unwrap()
+    database = PlexosDB.from_xml(tmp_path / "default_2030.xml")
+
+    generator_properties = {
+        prop["property"]: prop for prop in database.get_object_properties(ClassEnum.Generator, generator.name)
+    }
+    assert float(generator_properties["FO&M Charge"]["value"]) == 12.0
+    assert generator_properties["FO&M Charge"]["unit"] == "$/kW/yr"
+
+    battery_properties = {
+        prop["property"]: prop for prop in database.get_object_properties(ClassEnum.Battery, battery.name)
+    }
+    assert float(battery_properties["FO&M Charge"]["value"]) == 5.0
+    assert battery_properties["FO&M Charge"]["unit"] == "$/kW/yr"
+    assert float(battery_properties["Build Cost"]["value"]) == 200.0
+    assert battery_properties["Build Cost"]["unit"] == "$/kW"
