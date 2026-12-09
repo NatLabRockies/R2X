@@ -39,6 +39,13 @@ def _float_or_zero(value: Any | None) -> float:
     return float(value)
 
 
+def _power_cost_per_mw_to_per_kw(value: Any | None) -> float:
+    """Convert a ReEDS power cost from USD/MW to USD/kW."""
+    if value is None:
+        return 0.0
+    return _float_or_zero(value) / 1000.0
+
+
 def _get_storage_max_volume(component: ReEDSStorage) -> float:
     """Calculate max volume from capacity * duration, falling back to defaults if capacity is 0."""
     capacity = getattr(component, "capacity", 0.0)
@@ -909,16 +916,23 @@ def storage_energy_from_duration_or_explicit(
 
 @getter
 def storage_capital_cost_power(component: ReEDSStorage, context: PluginContext) -> Result[float, ValueError]:
-    """Return power-based capital cost."""
+    """Return power-based capital cost in USD/kW."""
     cost = getattr(component, "capital_cost", None)
-    return Ok(_float_or_zero(cost))
+    return Ok(_power_cost_per_mw_to_per_kw(cost))
 
 
 @getter
 def storage_fom_cost_power(component: ReEDSStorage, context: PluginContext) -> Result[float, ValueError]:
-    """Return power-based FOM cost."""
+    """Return power-based FOM cost in USD/kW/year."""
     cost = getattr(component, "fom_cost", None)
-    return Ok(_float_or_zero(cost))
+    return Ok(_power_cost_per_mw_to_per_kw(cost))
+
+
+@getter
+def generator_fom_cost_per_kw(component: object, context: PluginContext) -> Result[float, ValueError]:
+    """Return power-based generator FOM cost in USD/kW/year."""
+    cost = getattr(component, "fom_cost", None)
+    return Ok(_power_cost_per_mw_to_per_kw(cost))
 
 
 @getter
