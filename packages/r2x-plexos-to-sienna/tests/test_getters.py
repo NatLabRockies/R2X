@@ -615,6 +615,33 @@ def test_generator_must_run_partial_units(tmp_path) -> None:
         getters.get_gen_must_run(gen, context)
 
 
+@pytest.mark.parametrize(
+    ("units", "must_run_units", "commit", "expected"),
+    [
+        (1, 0, -1, False),
+        (1, 0, 0, False),
+        (1, 0, 1, True),
+        (3, 0, 3, True),
+        (3, 3, -1, True),
+        (3, 1, 3, True),
+        (3, 3, 1, True),
+        (0, 0, -1, False),
+    ],
+)
+def test_generator_must_run_considers_commit_and_must_run_units(
+    tmp_path, units, must_run_units, commit, expected
+) -> None:
+    gen = PLEXOSGenerator(name="GEN1", units=units, must_run_units=must_run_units, commit=commit)
+    assert getters.get_gen_must_run(gen, make_context(tmp_path)).unwrap() is expected
+
+
+@pytest.mark.parametrize(("must_run_units", "commit"), [(0, 1), (1, -1), (1, 2)])
+def test_generator_must_run_rejects_partially_committed_units(tmp_path, must_run_units, commit) -> None:
+    gen = PLEXOSGenerator(name="GEN1", units=3, must_run_units=must_run_units, commit=commit)
+    with pytest.raises(ValueError, match=r"Partial must-run units.*GEN1"):
+        getters.get_gen_must_run(gen, make_context(tmp_path))
+
+
 def test_generator_bus_getter(tmp_path) -> None:
     """Test get_gen_bus getter with membership."""
     context = make_context(tmp_path)

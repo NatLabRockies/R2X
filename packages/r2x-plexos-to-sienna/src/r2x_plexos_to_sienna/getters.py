@@ -740,10 +740,11 @@ def get_gen_active_power_losses(component: PLEXOSGenerator, context: PluginConte
 
 @getter
 def get_gen_must_run(component: PLEXOSGenerator, context: PluginContext) -> Result[bool, Any]:
-    """Map must-run units to a whole-generator commitment requirement."""
-    if 0 < component.must_run_units < component.units:
+    """Map the greater of must-run and fixed committed units to a whole-generator requirement."""
+    required_units = max(component.must_run_units, component.commit)
+    if 0 < required_units < component.units:
         raise ValueError(f"Partial must-run units cannot be represented for {component.name}")
-    return Ok(component.must_run_units > 0)
+    return Ok(required_units > 0)
 
 
 @getter
