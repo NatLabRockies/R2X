@@ -552,13 +552,13 @@
       "level_data_type": "ENERGY"
     },
     "field_map": {
-      "initial_level": "initial_level",
       "inflow": "natural_inflow",
       "category": "category",
       "name": "name",
       "uuid": "uuid"
     },
     "getters": {
+      "initial_level": "get_reservoir_initial_level",
       "storage_level_limits": "get_storage_level_limits",
       "services": "get_device_services",
       "operation_cost": "get_hydro_reservoir_operation_cost"

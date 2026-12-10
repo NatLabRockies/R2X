@@ -624,12 +624,13 @@ def get_gen_bus(
 def get_hydro_gen_operation_cost(
     component: PLEXOSGenerator, context: PluginContext
 ) -> Result[HydroGenerationCost, ValueError]:
-    """Return zeroed hydro operation cost."""
+    """Map the PLEXOS variable O&M charge without adding a fuel cost."""
+    vom_charge = _first_numeric(component.vom_charge or 0.0)
     return Ok(
         HydroGenerationCost(
             fixed=0.0,
             variable=CostCurve(
-                value_curve=LinearCurve(10), power_units=NATURAL_UNITS, vom_cost=LinearCurve(5.0)
+                value_curve=LinearCurve(0.0), power_units=NATURAL_UNITS, vom_cost=LinearCurve(vom_charge)
             ),
         )
     )
@@ -823,15 +824,12 @@ def get_pump_turbine_time_at_status(component: PLEXOSGenerator, context: PluginC
 def get_pump_turbine_efficiency(
     component: PLEXOSGenerator, context: PluginContext
 ) -> Result[TurbinePump, Any]:
-    """Recover pump efficiency from the PLEXOS Pump Efficiency percentage.
-
-    Sienna-to-PLEXOS writes the squared PowerSystems pump efficiency as a percentage,
-    so the inverse is the square root. PLEXOS has no separate turbine efficiency.
-    """
+    """Split PLEXOS round-trip efficiency equally between the pump and turbine."""
     percent = float(getattr(component, "pump_efficiency", 0.0) or 0.0)
-    if percent <= 0.0:
-        raise ValueError(f"Pump efficiency must be positive for {component.name}")
-    return Ok(TurbinePump(turbine=1.0, pump=math.sqrt(min(percent, 100.0) / 100.0)))
+    if not math.isfinite(percent) or not 0.0 < percent <= 100.0:
+        raise ValueError(f"Pump efficiency for {component.name} must be in (0, 100], got {percent}")
+    efficiency = math.sqrt(percent / 100.0)
+    return Ok(TurbinePump(turbine=efficiency, pump=efficiency))
 
 
 @getter
@@ -1034,6 +1032,22 @@ def get_storage_capacity(component: PLEXOSGenerator, context: PluginContext) -> 
         capacity = float(getattr(component, "capacity", 0.0) or 0.0)
         return Ok(capacity / _get_gen_base_power(component))
     return Ok(float(getattr(component, "max_volume", 0.0) or 0.0))
+
+
+@getter
+def get_reservoir_initial_level(
+    component: PLEXOSStorage, context: PluginContext
+) -> Result[float, ValueError]:
+    """Convert initial energy volume to a fraction of maximum reservoir energy."""
+    initial = float(component.initial_volume)
+    maximum = float(component.max_volume)
+    if not math.isfinite(initial) or not math.isfinite(maximum) or initial < 0 or maximum < 0:
+        raise ValueError(f"Reservoir {component.name} has invalid initial volume or maximum volume")
+    if initial > maximum:
+        raise ValueError(
+            f"Reservoir {component.name} initial volume {initial} GWh exceeds maximum volume {maximum} GWh"
+        )
+    return Ok(initial / maximum if maximum else 0.0)
 
 
 @getter
