@@ -27,6 +27,7 @@ from r2x_plexos_to_sienna.utils import (
     normalize_renewable_max_active_power_time_series,
     normalize_reserve_requirement_time_series,
     normalize_reservoir_inflow_time_series,
+    prepare_load_rules,
     prune_region_loads,
     remove_unused_node_loads,
 )
@@ -95,6 +96,7 @@ def plexos_to_sienna(system: System, config: PlexosToSiennaConfig) -> System:
             category_counts,
         )
 
+    prepare_load_rules(context)
     apply_rules_to_context(context)
     link_hydro_reservoir_turbines(context)
     prune_region_loads(context)

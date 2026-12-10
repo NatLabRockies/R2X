@@ -84,6 +84,7 @@
     },
     "field_map": {
       "name": "name",
+      "uuid": "uuid",
       "category": "category"
     },
     "getters": {

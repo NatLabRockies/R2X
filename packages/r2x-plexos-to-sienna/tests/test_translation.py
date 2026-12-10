@@ -225,6 +225,129 @@ def test_plexos_to_sienna_translates_region_to_load():
     assert load.bus.name == "NODE1"
 
 
+@pytest.mark.parametrize("demand_owner", ["region", "node"])
+def test_same_named_region_and_node_keep_the_correct_load_profile(tmp_path, demand_owner):
+    source = _build_source_system(node_name="REGION1")
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    node = source.get_component(PLEXOSNode, "REGION1")
+    region.load = 0.0
+    owner = region if demand_owner == "region" else node
+    source.add_time_series(
+        SingleTimeSeries(
+            name="load",
+            data=np.array([100.0, 200.0]),
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2026, 1, 1),
+        ),
+        owner,
+        scenario="base",
+    )
+    if demand_owner == "node":
+        source.add_time_series(
+            SingleTimeSeries(
+                name="load",
+                data=np.array([300.0, 400.0]),
+                resolution=timedelta(hours=1),
+                initial_timestamp=datetime(2026, 1, 1),
+            ),
+            region,
+            scenario="base",
+        )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    result.to_json(tmp_path / "system.json")
+    loaded = System.from_json(tmp_path / "system.json")
+
+    (load,) = list(loaded.get_components(PowerLoad))
+    assert load.name == "REGION1"
+    assert load.uuid == owner.uuid
+    assert load.bus.name == "REGION1"
+    assert load.max_active_power.magnitude == pytest.approx(2.0)
+    profile = loaded.get_time_series(load, name="max_active_power", scenario="base")
+    np.testing.assert_allclose(profile.data * load.max_active_power.magnitude * 100, [100.0, 200.0])
+
+
+def test_same_named_region_and_node_distribute_region_profile(tmp_path):
+    source = _build_source_system(node_name="REGION1")
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    region.load = 0.0
+    source.get_component(PLEXOSNode, "REGION1").load_participation_factor = 0.25
+    node = PLEXOSNode(name="NODE2", voltage=115.0, load_participation_factor=0.75)
+    source.add_component(node)
+    membership = PLEXOSMembership(collection=CollectionEnum.Region, parent_object=node, child_object=region)
+    source.add_supplemental_attribute(region, membership)
+    source.add_supplemental_attribute(node, membership)
+    source.add_time_series(
+        SingleTimeSeries(
+            name="load",
+            data=np.array([100.0, 200.0]),
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2026, 1, 1),
+        ),
+        region,
+    )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    result.to_json(tmp_path / "system.json")
+    loaded = System.from_json(tmp_path / "system.json")
+    loads = list(loaded.get_components(PowerLoad))
+    assert len(loads) == 2
+    for load in loads:
+        share = {"REGION1": 0.25, "NODE2": 0.75}[load.name]
+        assert load.bus.name == load.name
+        profile = loaded.get_time_series(load, name="max_active_power")
+        np.testing.assert_allclose(
+            profile.data * load.max_active_power.magnitude * 100, np.array([100.0, 200.0]) * share
+        )
+
+
+def test_distinct_demand_sources_with_the_same_load_name_fail():
+    source = _build_source_system()
+    source.add_component(PLEXOSPurchaser(name="REGION1", fixed_load=10.0, max_load=10.0))
+
+    with pytest.raises(
+        ValueError, match=r"duplicate PowerLoad name 'REGION1'.*PLEXOSRegion.*PLEXOSPurchaser"
+    ):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+
+def test_duplicate_source_load_names_fail():
+    source = _build_source_system()
+    source.add_component(PLEXOSPurchaser(name="PURCHASER", fixed_load=10.0))
+    source.add_component(PLEXOSPurchaser(name="PURCHASER", fixed_load=20.0))
+
+    with pytest.raises(ValueError, match="duplicate PLEXOSPurchaser name 'PURCHASER'"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+
+def test_distributed_node_and_unrelated_region_with_same_name_fail():
+    source = _build_source_system()
+    region = PLEXOSRegion(name="MULTI", load=100.0)
+    source.add_component(region)
+    for name in ("REGION1", "NODE2"):
+        node = PLEXOSNode(name=name, voltage=115.0, load_participation_factor=0.5)
+        source.add_component(node)
+        membership = PLEXOSMembership(
+            collection=CollectionEnum.Region, parent_object=node, child_object=region
+        )
+        source.add_supplemental_attribute(region, membership)
+        source.add_supplemental_attribute(node, membership)
+
+    with pytest.raises(ValueError, match=r"duplicate PowerLoad name 'REGION1'.*PLEXOSRegion.*PLEXOSNode"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+
+def test_load_selection_distinguishes_names_by_case():
+    source = _build_source_system()
+    source.get_component(PLEXOSNode, "NODE1").load = 25.0
+    source.add_component(PLEXOSNode(name="node1", voltage=115.0))
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    (load,) = list(result.get_components(PowerLoad))
+    assert load.name == "NODE1"
+    assert load.active_power.magnitude == pytest.approx(0.25)
+
+
 def test_plexos_node_time_series_attaches_to_node_load():
     source = _build_source_system()
     node = next(source.get_components(PLEXOSNode))

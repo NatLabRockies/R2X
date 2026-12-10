@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from importlib.resources import files
 from typing import Any, TypeVar
@@ -48,7 +48,8 @@ from r2x_sienna.models.named_tuples import (
 )
 from r2x_sienna.units import ActivePower, get_magnitude
 
-from r2x_core import PluginContext, System, replace_single_time_series
+from r2x_core import Ok, PluginContext, Result, System, replace_single_time_series
+from r2x_core.rules import AllOfFilter, GetterFilter
 
 from .constants import (
     _FUEL_KEYWORDS,
@@ -225,22 +226,94 @@ def _region_has_node_load(source_system: System, region: PLEXOSRegion) -> bool:
     )
 
 
-def _get_targets_by_name(context: PluginContext, source_component: Any) -> list[Any]:
+def prepare_load_rules(context: PluginContext) -> None:
+    """Avoid creating loads that will be pruned, and reject remaining name collisions."""
+    source = context.source_system
+    if source is None:
+        raise ValueError("A source system is required to prepare load rules")
+
+    node_components = list(source.get_components(PLEXOSNode))
+    regions = list(source.get_components(PLEXOSRegion))
+    purchasers = list(source.get_components(PLEXOSPurchaser))
+    for source_type, components in (
+        ("PLEXOSNode", node_components),
+        ("PLEXOSRegion", regions),
+        ("PLEXOSPurchaser", purchasers),
+    ):
+        duplicates = sorted(name for name, count in Counter(c.name for c in components).items() if count > 1)
+        if duplicates:
+            raise ValueError(f"Cannot translate duplicate {source_type} name {duplicates[0]!r}")
+
+    nodes = {node.name: node for node in node_components}
+    node_demand = {name for name, node in nodes.items() if _has_node_load(source, node)}
+    retained_regions: set[str] = set()
+    distributed_nodes: set[str] = set()
+    for region in regions:
+        node_names = _get_region_node_names(source, region)
+        has_demand = _has_scalar_load(region.load) or _has_load_profile(source, region)
+        if not has_demand or node_names & node_demand:
+            continue
+        if len(node_names) == 1:
+            retained_regions.add(region.name)
+        else:
+            for name in node_names:
+                node = nodes[name]
+                lpf = node.load_participation_factor
+                if lpf is not None and _first_numeric(lpf) > 0:
+                    distributed_nodes.add(name)
+
+    retained_nodes = node_demand | distributed_nodes
+    owners: dict[str, str] = {}
+    for source_type, names in (
+        ("PLEXOSRegion", retained_regions),
+        ("PLEXOSNode", retained_nodes),
+        ("PLEXOSPurchaser", {p.name for p in purchasers}),
+    ):
+        for name in sorted(names):
+            if name in owners:
+                raise ValueError(
+                    f"Cannot translate duplicate PowerLoad name {name!r} from "
+                    f"{owners[name]} and {source_type}"
+                )
+            owners[name] = source_type
+
+    def retain_load(component: PLEXOSRegion | PLEXOSNode, context: PluginContext) -> Result[bool, ValueError]:
+        names = retained_regions if isinstance(component, PLEXOSRegion) else retained_nodes
+        return Ok(component.name in names)
+
+    load_filter = GetterFilter(kind="getter", getter=retain_load, op="eq", values=[True])
+    context.rules = tuple(
+        replace(
+            rule,
+            filter=(
+                AllOfFilter(kind="all_of", filters=[rule.filter, load_filter])
+                if rule.filter is not None
+                else load_filter
+            ),
+        )
+        if rule.source_type in ("PLEXOSRegion", "PLEXOSNode") and rule.target_type == "PowerLoad"
+        else rule
+        for rule in context.rules
+    )
+
+
+def _get_source_load(target_system: System, source_component: Component) -> PowerLoad | None:
+    try:
+        target = target_system.get_component_by_uuid(source_component.uuid)
+    except ISNotStored:
+        return None
+    if not isinstance(target, PowerLoad):
+        raise ValueError(f"Expected PowerLoad for {source_component.label}, got {type(target).__name__}")
+    return target
+
+
+def _get_targets_for_source(context: PluginContext, source_component: Any) -> list[Any]:
     if context.target_system is None:
         return []
 
-    if isinstance(source_component, PLEXOSNode):
-        return _get_target_components_by_name(context.target_system, PowerLoad, source_component.name)
-
-    if (
-        isinstance(source_component, PLEXOSRegion)
-        and context.source_system is not None
-        and (
-            len(_get_region_node_names(context.source_system, source_component)) != 1
-            or _region_has_node_load(context.source_system, source_component)
-        )
-    ):
-        return []
+    if isinstance(source_component, (PLEXOSRegion, PLEXOSNode, PLEXOSPurchaser)):
+        load = _get_source_load(context.target_system, source_component)
+        return [load] if load is not None else []
 
     name = getattr(source_component, "name", None)
     if not name:
@@ -302,7 +375,7 @@ def _attach_source_time_series_if_target_exists(source_component: Any, context: 
     if not metadata_list:
         return True
 
-    targets = _get_targets_by_name(context, source_component)
+    targets = _get_targets_for_source(context, source_component)
     if not targets:
         return False
 
@@ -659,7 +732,7 @@ def attach_constant_load_time_series(context: PluginContext) -> None:
     for source in context.source_system.iter_all_components():
         if not isinstance(source, (PLEXOSRegion, PLEXOSNode, PLEXOSPurchaser)):
             continue
-        targets = _get_targets_by_name(context, source)
+        targets = _get_targets_for_source(context, source)
         if isinstance(source, (PLEXOSRegion, PLEXOSNode, PLEXOSPurchaser)):
             scalar_loads.update((load.name, load) for load in targets)
         if any(
@@ -721,7 +794,7 @@ def prune_region_loads(context: PluginContext) -> None:
                 )
             else:
                 _distribute_region_load(context, region, node_names)
-        load = _get_target_component_by_name(target_system, PowerLoad, region.name)
+        load = _get_source_load(target_system, region)
         if load is not None:
             target_system.remove_component(load, cascade_down=False)
 
@@ -780,7 +853,8 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
     shares: list[tuple[PowerLoad, float, float]] = []
     missing = 0
     for name, lpf in factors.items():
-        load = _get_target_component_by_name(target_system, PowerLoad, name)
+        node = source_system.get_component(PLEXOSNode, name)
+        load = _get_source_load(target_system, node)
         if load is None:
             missing += 1
             continue
@@ -845,7 +919,7 @@ def remove_unused_node_loads(context: PluginContext) -> None:
 
     distributed = context.metadata.get(P2S_DISTRIBUTED_NODE_LOADS_KEY, set())
     for node in source_system.get_components(PLEXOSNode):
-        load = _get_target_component_by_name(target_system, PowerLoad, node.name)
+        load = _get_source_load(target_system, node)
         if load is None:
             continue
 
