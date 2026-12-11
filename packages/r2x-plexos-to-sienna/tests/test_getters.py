@@ -908,6 +908,50 @@ def test_hydro_storage_getters(tmp_path) -> None:
     assert limits.max == 1_000_000.0
 
 
+@pytest.mark.parametrize(
+    ("initial_volume", "max_volume", "expected"),
+    [(0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (5.0, 10.0, 0.5), (10.0, 10.0, 1.0)],
+)
+def test_hydro_initial_level_is_fraction_of_maximum(tmp_path, initial_volume, max_volume, expected):
+    storage = PLEXOSStorage(name="RES", initial_volume=initial_volume, max_volume=max_volume)
+    assert getters.get_reservoir_initial_level(storage, make_context(tmp_path)).unwrap() == pytest.approx(
+        expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("initial_volume", "max_volume"), [(1.0, 0.0), (11.0, 10.0), (0.0, float("inf")), (float("inf"), 10.0)]
+)
+def test_hydro_initial_level_rejects_invalid_volume(tmp_path, initial_volume, max_volume):
+    storage = PLEXOSStorage(name="RES", initial_volume=initial_volume, max_volume=max_volume)
+    with pytest.raises(ValueError, match=r"RES.*initial volume"):
+        getters.get_reservoir_initial_level(storage, make_context(tmp_path))
+
+
+@pytest.mark.parametrize("percent", [25.0, 80.0, 100.0])
+def test_pump_turbine_round_trip_efficiency(tmp_path, percent):
+    generator = PLEXOSGenerator(name="PUMP", pump_efficiency=percent)
+    efficiency = getters.get_pump_turbine_efficiency(generator, make_context(tmp_path)).unwrap()
+    assert efficiency.pump == pytest.approx(efficiency.turbine)
+    assert efficiency.pump * efficiency.turbine == pytest.approx(percent / 100.0)
+
+
+@pytest.mark.parametrize("percent", [0.0, 101.0, float("inf")])
+def test_pump_turbine_rejects_invalid_efficiency(tmp_path, percent):
+    generator = PLEXOSGenerator(name="PUMP", pump_efficiency=percent)
+    with pytest.raises(ValueError, match=r"Pump efficiency.*PUMP"):
+        getters.get_pump_turbine_efficiency(generator, make_context(tmp_path))
+
+
+@pytest.mark.parametrize("vom", [0.0, 0.38, 1.02, -0.5])
+def test_hydro_operation_cost_uses_vom_without_placeholder(tmp_path, vom):
+    generator = PLEXOSGenerator(name="HYDRO", vom_charge=vom)
+    cost = getters.get_hydro_gen_operation_cost(generator, make_context(tmp_path)).unwrap()
+    assert cost.variable.value_curve.function_data.proportional_term == 0.0
+    assert cost.variable.vom_cost.function_data.proportional_term == pytest.approx(vom)
+    assert cost.variable.power_units == "NATURAL_UNITS"
+
+
 def test_line_getters(tmp_path) -> None:
     """Test line-related getters."""
     context = make_context(tmp_path)

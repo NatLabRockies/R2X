@@ -16,11 +16,13 @@ from r2x_plexos.models import (
     PLEXOSReserve,
     PLEXOSStorage,
 )
+from r2x_sienna.models import HydroPumpTurbine
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
 from r2x_plexos_to_sienna.utils import (
     _classify_generator_category_with_fallback,
+    _first_numeric,
     _sync_time_series_for_source,
     attach_constant_load_time_series,
     link_hydro_reservoir_turbines,
@@ -98,6 +100,17 @@ def plexos_to_sienna(system: System, config: PlexosToSiennaConfig) -> System:
 
     prepare_load_rules(context)
     apply_rules_to_context(context)
+    generator_by_uuid = {generator.uuid: generator for generator in generators}
+    pumps_with_vom = sum(
+        bool(_first_numeric(generator_by_uuid[pump.uuid].vom_charge or 0.0))
+        for pump in sienna_sys.get_components(HydroPumpTurbine)
+    )
+    if pumps_with_vom:
+        logger.warning(
+            "Mapped VO&M for %s pumped-hydro generator(s); HydroPowerSimulations also applies "
+            "this cost to pumping, not just generation.",
+            pumps_with_vom,
+        )
     link_hydro_reservoir_turbines(context)
     prune_region_loads(context)
 

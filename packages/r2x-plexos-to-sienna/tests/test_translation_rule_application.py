@@ -464,9 +464,10 @@ def test_plexos_storage_translates_to_hydro_reservoir(tmp_path, category) -> Non
         PLEXOSStorage(
             name="RESERVOIR1",
             category=category,
-            initial_level=0.4,
-            min_volume=10.0,
-            max_volume=100.0,
+            initial_level=12.0,
+            initial_volume=8.5752,
+            min_volume=2.0,
+            max_volume=17.1504,
             natural_inflow=5.0,
         )
     )
@@ -476,9 +477,9 @@ def test_plexos_storage_translates_to_hydro_reservoir(tmp_path, category) -> Non
     apply_rules_to_context(context)
 
     reservoir = context.target_system.get_component(HydroReservoir, "RESERVOIR1")
-    assert reservoir.storage_level_limits.min == 10_000.0
-    assert reservoir.storage_level_limits.max == 100_000.0
-    assert reservoir.initial_level == 0.4
+    assert reservoir.storage_level_limits.min == 2_000.0
+    assert reservoir.storage_level_limits.max == pytest.approx(17_150.4)
+    assert reservoir.initial_level == pytest.approx(0.5)
     assert reservoir.level_data_type.value == "ENERGY"
     assert reservoir.inflow == 5.0
     assert reservoir.outflow == 0.0

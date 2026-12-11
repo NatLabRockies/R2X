@@ -95,6 +95,7 @@ load's `active_power` time series.
 | `ThermalMultiStart` | `name`, `uuid`, `category`, `rating` | Thermal properties plus `start_types` |
 | `HydroDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `status`, `time_at_status`, `time_limits` |
 | `HydroTurbine` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `time_limits` |
+| `HydroPumpTurbine` | `name`, `uuid`, `category` | Turbine properties plus pump limits and efficiency |
 | `RenewableDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `base_power`, `bus`, `operation_cost`, `power_factor`, `prime_mover_type`, `reactive_power`, `reactive_power_limits`, `services` |
 | `RenewableNonDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `base_power`, `bus`, `power_factor`, `prime_mover_type`, `reactive_power`, `services` |
 | `SynchronousCondenser` | `name`, `uuid`, `category`, `rating` | `active_power_losses`, `base_power`, `bus`, `reactive_power`, `reactive_power_limits`, `services` |
@@ -107,6 +108,15 @@ does not itself require a unit to run. A positive requirement smaller than
 `Units` cannot be represented by Sienna's whole-generator boolean and raises
 an error.
 
+For hydro generators, PLEXOS `VO&M Charge` becomes the Sienna variable O&M
+cost, with no additional fuel cost. If a VO&M time series is present, the
+translator warns that the cost uses the fixed scalar value instead; the parser
+normally sets that scalar to the profile maximum. Pumped-hydro round-trip
+efficiency is split equally between pump and turbine: each receives the square
+root of the PLEXOS efficiency fraction. HydroPowerSimulations applies the mapped pumped-hydro
+operating cost to both generation and pumping; the translator warns when a
+nonzero VO&M charge is mapped because this can differ from PLEXOS.
+
 ## Other Components
 
 | Source class | Target class | Property highlights |
@@ -116,7 +126,12 @@ an error.
 | `PLEXOSTransformer` | `Transformer2W` / `TapTransformer` / `PhaseShiftingTransformer` | `resistance`, `reactance`, `rating`, `tap`, `control_objective`, `shunt`, `winding_group` |
 | `PLEXOSInterface` | `TransmissionInterface` | `flow_limits`, `availability`, `direction` mapping |
 | `PLEXOSBattery` | `EnergyReservoirStorage` | `power_limits`, `efficiency`, `SOC`, `storage` capacity/target, `technology`, `bus`, `services` |
-| `PLEXOSStorage` | `HydroReservoir` | `initial_level`, `bus`, `operation_cost`, `services` |
+| `PLEXOSStorage` | `HydroReservoir` | `initial_level`, `storage_level_limits`, `operation_cost`, `services` |
+
+Energy-type reservoirs use PLEXOS `Initial Volume / Max Volume` as their
+initial-level fraction, while storage limits are converted from GWh to MWh.
+Zero initial and maximum volume maps to zero; an initial volume greater than
+the maximum is rejected.
 
 Target defaults such as `category="power-load"`, `category="node"`, and
 `category="line"` are applied by the rules when the source does not provide a

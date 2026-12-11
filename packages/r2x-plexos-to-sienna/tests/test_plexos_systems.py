@@ -155,7 +155,8 @@ def test_5bus_translation_exports_to_complete_sienna_json(plexos_5bus_complete, 
     assert sum(component_type == "Line" for component_type, _ in exported) == 7
 
 
-def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_complete, tmp_path):
+@pytest.mark.parametrize("vom", [0.0, 0.38])
+def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_complete, tmp_path, caplog, vom):
     from datetime import datetime, timedelta
 
     from fixture.plexos_systems import _connect
@@ -166,8 +167,10 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
 
     system = plexos_2node_complete
     node = system.get_component(PLEXOSNode, "Node2")
-    head = PLEXOSStorage(name="Plant_head", category="head", max_volume=10.0, natural_inflow=8.0)
-    tail = PLEXOSStorage(name="Plant_tail", category="tail", max_volume=10.0)
+    head = PLEXOSStorage(
+        name="Plant_head", category="head", max_volume=10.0, initial_volume=5.0, natural_inflow=8.0
+    )
+    tail = PLEXOSStorage(name="Plant_tail", category="tail", max_volume=10.0, initial_volume=2.5)
     system.add_components(head, tail)
     system.add_time_series(
         SingleTimeSeries(
@@ -185,14 +188,53 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
             max_capacity=40.0,
             pump_load=30.0,
             pump_efficiency=81.0,
+            vom_charge=vom,
             units=1,
         )
         system.add_component(unit)
+        if vom and name == "Plant_1":
+            system.add_time_series(
+                SingleTimeSeries(
+                    name="vom_charge",
+                    data=np.array([0.2, 0.38, 0.3]),
+                    resolution=timedelta(hours=1),
+                    initial_timestamp=datetime(2026, 1, 1),
+                ),
+                unit,
+                horizon=2026,
+            )
         _connect(system, unit, node, CollectionEnum.Nodes)
         _connect(system, unit, head, CollectionEnum.HeadStorage)
         _connect(system, unit, tail, CollectionEnum.TailStorage)
 
-    result = _translate(system)
+    profile_warnings: list[str] = []
+    logger.enable("r2x_plexos_to_sienna")
+    sink = logger.add(
+        lambda message: profile_warnings.append(message.record["message"]),
+        level="WARNING",
+        filter=lambda record: (
+            record["name"] == "r2x_plexos_to_sienna.getters"
+            and "VO&M Charge time series" in record["message"]
+        ),
+    )
+    try:
+        result = _translate(system)
+    finally:
+        logger.remove(sink)
+        logger.disable("r2x_plexos_to_sienna")
+    warnings = [
+        record.message
+        for record in caplog.records
+        if record.name == "r2x_plexos_to_sienna.translation" and "VO&M" in record.message
+    ]
+    assert len(warnings) == (1 if vom else 0)
+    if vom:
+        assert "also applies" in warnings[0]
+        assert "pumping" in warnings[0]
+    assert len(profile_warnings) == (1 if vom else 0)
+    if vom:
+        assert "Plant_1" in profile_warnings[0]
+        assert "0.38" in profile_warnings[0]
 
     # The CLI hands each step's system to the next through a JSON artifact.
     artifact = tmp_path / "artifact" / "system.json"
@@ -206,9 +248,17 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
     assert unit.time_at_status == pytest.approx(1e4)
     assert unit.bus.name == "Node2"
     assert unit.efficiency.pump == pytest.approx(0.9)
+    assert unit.efficiency.turbine == pytest.approx(0.9)
+    assert unit.efficiency.pump * unit.efficiency.turbine == pytest.approx(0.81)
+    assert unit.operation_cost.variable.value_curve.function_data.proportional_term == 0.0
+    assert unit.operation_cost.variable.vom_cost.function_data.proportional_term == pytest.approx(vom)
     assert unit.active_power_limits_pump.max * unit.base_power == pytest.approx(30.0)
     head_reservoir = result.get_component(HydroReservoir, "Plant_head")
     tail_reservoir = result.get_component(HydroReservoir, "Plant_tail")
+    assert head_reservoir.initial_level == pytest.approx(0.5)
+    assert tail_reservoir.initial_level == pytest.approx(0.25)
+    assert head_reservoir.initial_level * head_reservoir.storage_level_limits.max == pytest.approx(5000.0)
+    assert tail_reservoir.initial_level * tail_reservoir.storage_level_limits.max == pytest.approx(2500.0)
     assert {turbine.name for turbine in head_reservoir.downstream_turbines} == set(units)
     assert {turbine.name for turbine in tail_reservoir.upstream_turbines} == set(units)
     assert head_reservoir.upstream_turbines == []
@@ -232,4 +282,10 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
         if component["__metadata__"]["type"] == "HydroPumpTurbine"
     }
     exported_head = next(component for component in components if component.get("name") == "Plant_head")
+    assert exported_head["initial_level"] == pytest.approx(0.5)
     assert {reference["value"] for reference in exported_head["downstream_turbines"]} == set(uuids.values())
+    exported_unit = next(component for component in components if component.get("name") == "Plant_1")
+    assert exported_unit["efficiency"] == pytest.approx({"pump": 0.9, "turbine": 0.9})
+    exported_cost = exported_unit["operation_cost"]["variable"]
+    assert exported_cost["value_curve"]["function_data"]["proportional_term"] == 0.0
+    assert exported_cost["vom_cost"]["function_data"]["proportional_term"] == pytest.approx(vom)
