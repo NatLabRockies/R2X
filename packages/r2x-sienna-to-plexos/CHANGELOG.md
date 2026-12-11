@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/NatLabRockies/R2X/compare/r2x-sienna-to-plexos-v0.3.1...r2x-sienna-to-plexos-v0.3.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* address naming repetition on b2b and thermal generators ([#376](https://github.com/NatLabRockies/R2X/issues/376)) ([1b13478](https://github.com/NatLabRockies/R2X/commit/1b13478b375bbcff17a2151e5feaae6ce0f6dbab))
+
 ## [0.3.1](https://github.com/NatLabRockies/R2X/compare/r2x-sienna-to-plexos-v0.3.0...r2x-sienna-to-plexos-v0.3.1) (2026-11-28)
 
 
