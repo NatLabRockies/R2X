@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.4](https://github.com/NatLabRockies/R2X/compare/r2x-plexos-to-sienna-v0.2.3...r2x-plexos-to-sienna-v0.2.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* address commit property with corrected schema and description ([#386](https://github.com/NatLabRockies/R2X/issues/386)) ([cf9a9f4](https://github.com/NatLabRockies/R2X/commit/cf9a9f48a9820fcd9265ecf496d4270455cb272a))
+* address name collisions on load components ([#388](https://github.com/NatLabRockies/R2X/issues/388)) ([b226f1e](https://github.com/NatLabRockies/R2X/commit/b226f1eda3067d9f6e3bf058274ccdd9f487366b))
+* resolve p2s translation issues on hydro ts and components ([#389](https://github.com/NatLabRockies/R2X/issues/389)) ([0dedd1c](https://github.com/NatLabRockies/R2X/commit/0dedd1cb917768264503e4a124b18ffd75bce60f))
+
 ## [0.2.3](https://github.com/NatLabRockies/R2X/compare/r2x-plexos-to-sienna-v0.2.2...r2x-plexos-to-sienna-v0.2.3) (2026-11-28)
 
 
