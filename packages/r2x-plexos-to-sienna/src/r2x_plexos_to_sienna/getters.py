@@ -626,6 +626,15 @@ def get_hydro_gen_operation_cost(
 ) -> Result[HydroGenerationCost, ValueError]:
     """Map the PLEXOS variable O&M charge without adding a fuel cost."""
     vom_charge = _first_numeric(component.vom_charge or 0.0)
+    if context.source_system is not None and context.source_system.has_time_series(
+        component, name="vom_charge"
+    ):
+        logger.warning(
+            "Generator '{}' has a VO&M Charge time series; hydro operation cost uses "
+            "the fixed scalar value {} for all periods instead of the time series.",
+            component.name,
+            vom_charge,
+        )
     return Ok(
         HydroGenerationCost(
             fixed=0.0,

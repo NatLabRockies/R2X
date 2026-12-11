@@ -192,11 +192,36 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
             units=1,
         )
         system.add_component(unit)
+        if vom and name == "Plant_1":
+            system.add_time_series(
+                SingleTimeSeries(
+                    name="vom_charge",
+                    data=np.array([0.2, 0.38, 0.3]),
+                    resolution=timedelta(hours=1),
+                    initial_timestamp=datetime(2026, 1, 1),
+                ),
+                unit,
+                horizon=2026,
+            )
         _connect(system, unit, node, CollectionEnum.Nodes)
         _connect(system, unit, head, CollectionEnum.HeadStorage)
         _connect(system, unit, tail, CollectionEnum.TailStorage)
 
-    result = _translate(system)
+    profile_warnings: list[str] = []
+    logger.enable("r2x_plexos_to_sienna")
+    sink = logger.add(
+        lambda message: profile_warnings.append(message.record["message"]),
+        level="WARNING",
+        filter=lambda record: (
+            record["name"] == "r2x_plexos_to_sienna.getters"
+            and "VO&M Charge time series" in record["message"]
+        ),
+    )
+    try:
+        result = _translate(system)
+    finally:
+        logger.remove(sink)
+        logger.disable("r2x_plexos_to_sienna")
     warnings = [
         record.message
         for record in caplog.records
@@ -206,6 +231,10 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
     if vom:
         assert "also applies" in warnings[0]
         assert "pumping" in warnings[0]
+    assert len(profile_warnings) == (1 if vom else 0)
+    if vom:
+        assert "Plant_1" in profile_warnings[0]
+        assert "0.38" in profile_warnings[0]
 
     # The CLI hands each step's system to the next through a JSON artifact.
     artifact = tmp_path / "artifact" / "system.json"

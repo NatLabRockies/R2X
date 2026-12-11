@@ -109,9 +109,11 @@ does not itself require a unit to run. A positive requirement smaller than
 an error.
 
 For hydro generators, PLEXOS `VO&M Charge` becomes the Sienna variable O&M
-cost, with no additional fuel cost. Pumped-hydro round-trip efficiency is split
-equally between pump and turbine: each receives the square root of the PLEXOS
-efficiency fraction. HydroPowerSimulations applies the mapped pumped-hydro
+cost, with no additional fuel cost. If a VO&M time series is present, the
+translator warns that the cost uses the fixed scalar value instead; the parser
+normally sets that scalar to the profile maximum. Pumped-hydro round-trip
+efficiency is split equally between pump and turbine: each receives the square
+root of the PLEXOS efficiency fraction. HydroPowerSimulations applies the mapped pumped-hydro
 operating cost to both generation and pumping; the translator warns when a
 nonzero VO&M charge is mapped because this can differ from PLEXOS.
 

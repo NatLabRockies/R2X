@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from infrasys import SingleTimeSeries
 from infrasys.normalization import NormalizationByValue
+from loguru import logger
 from plexosdb import CollectionEnum
 from r2x_plexos.models import (
     PLEXOSBattery,
@@ -674,6 +675,55 @@ def test_plexos_hydro_vom_survives_translation_and_serialization(tmp_path, categ
     cost = loaded.get_component(target_type, "GEN1").operation_cost.variable
     assert cost.value_curve.function_data.proportional_term == 0.0
     assert cost.vom_cost.function_data.proportional_term == pytest.approx(1.02)
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"), [("hydro-dispatch", HydroDispatch), ("pumped-hydro", HydroTurbine)]
+)
+@pytest.mark.parametrize("series_name", [None, "active_power", "vom_charge"])
+def test_hydro_vom_time_series_warns_when_cost_is_fixed(category, target_type, series_name):
+    source = _build_source_system()
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    generator.category = category
+    generator.vom_charge = 2.0
+    if series_name:
+        for horizon, values in ((2023, [2.0, 2.0]), (2024, [1.0, 2.0])):
+            source.add_time_series(
+                SingleTimeSeries(
+                    name=series_name,
+                    data=np.array(values),
+                    resolution=timedelta(hours=1),
+                    initial_timestamp=datetime(horizon, 1, 1),
+                ),
+                generator,
+                horizon=horizon,
+                band="1",
+            )
+
+    warnings: list[str] = []
+    logger.enable("r2x_plexos_to_sienna")
+    sink = logger.add(
+        lambda message: warnings.append(message.record["message"]),
+        level="WARNING",
+        filter=lambda record: record["name"] == "r2x_plexos_to_sienna.getters",
+    )
+    try:
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    finally:
+        logger.remove(sink)
+        logger.disable("r2x_plexos_to_sienna")
+
+    cost = result.get_component(target_type, "GEN1").operation_cost.variable
+    assert cost.vom_cost.function_data.proportional_term == pytest.approx(2.0)
+    if series_name == "vom_charge":
+        assert len(warnings) == 1
+        assert "GEN1" in warnings[0]
+        assert "VO&M" in warnings[0]
+        assert "2.0" in warnings[0]
+        assert "time series" in warnings[0]
+        assert "fixed" in warnings[0]
+    else:
+        assert warnings == []
 
 
 def test_plexos_to_sienna_rejects_reservoir_initial_volume_above_maximum():
