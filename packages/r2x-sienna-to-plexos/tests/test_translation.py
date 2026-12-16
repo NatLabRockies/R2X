@@ -33,6 +33,7 @@ from r2x_sienna.models import (
     RenewableDispatch,
     Source,
     ThermalStandard,
+    Transformer2W,
     Transformer3W,
     TransmissionInterface,
     VariableReserve,
@@ -168,6 +169,58 @@ def test_sienna_to_plexos_returns_system():
 
     assert isinstance(result, System)
     assert result.name == "PLEXOS"
+
+
+@pytest.mark.parametrize("offline_bus", ["Bus-1", "Bus-2"])
+def test_online_devices_on_offline_bus_export_with_zero_units(offline_bus, caplog):
+    source = _build_source_system()
+    source.get_component(ACBus, offline_bus).available = False
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={"name": "TRANSFORMER", "arc": source.get_component(Line, "Line-1-2").arc}
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSLine, "Line-1-2").units == 0
+    assert result.get_component(PLEXOSTransformer, "TRANSFORMER").units == 0
+    assert result.get_component(PLEXOSGenerator, "THERM1").units == 1
+    assert result.get_component(PLEXOSBattery, "BAT1").units == (0 if offline_bus == "Bus-2" else 1)
+    assert source.get_component(Line, "Line-1-2").available is True
+    assert "TRANSFORMER" in caplog.text and offline_bus in caplog.text
+
+
+def test_offline_battery_on_online_bus_exports_zero_units():
+    source = _build_source_system()
+    source.get_component(EnergyReservoirStorage, "BAT1").available = False
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert result.get_component(PLEXOSBattery, "BAT1").units == 0
+
+
+def test_three_winding_leg_on_offline_bus_exports_zero_units():
+    source = System(name="source", auto_add_composed_components=True)
+    star = ACBus(name="star", number=4)
+    primary = ACBus(name="primary", number=1, available=False)
+    secondary = ACBus(name="secondary", number=2)
+    tertiary = ACBus(name="tertiary", number=3)
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={
+                "name": "three-winding",
+                "star_bus": star,
+                "primary_star_arc": Arc(from_to=primary, to_from=star),
+                "secondary_star_arc": Arc(from_to=secondary, to_from=star),
+                "tertiary_star_arc": Arc(from_to=tertiary, to_from=star),
+            }
+        )
+    )
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert {t.name: t.units for t in result.get_components(PLEXOSTransformer)} == {
+        "three-winding_primary": 0,
+        "three-winding_secondary": 1,
+        "three-winding_tertiary": 1,
+    }
 
 
 @pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
@@ -314,7 +367,8 @@ def test_three_winding_validation_precedes_rule_application(monkeypatch):
 
 
 @pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
-def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer_type):
+@pytest.mark.parametrize("offline_winding", [None, "primary", "secondary", "tertiary", "all"])
+def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer_type, offline_winding):
     source = System(name="source", auto_add_composed_components=True)
     star = ACBus(name="star", number=4)
     primary = ACBus(name="primary-terminal", number=1)
@@ -325,6 +379,10 @@ def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer
             update={
                 "name": "valid-transformer",
                 "star_bus": star,
+                "available": offline_winding != "all",
+                "available_primary": offline_winding != "primary",
+                "available_secondary": offline_winding != "secondary",
+                "available_tertiary": offline_winding != "tertiary",
                 "primary_star_arc": Arc(from_to=primary, to_from=star),
                 "secondary_star_arc": Arc(from_to=secondary, to_from=star),
                 "tertiary_star_arc": Arc(from_to=tertiary, to_from=star),
@@ -342,6 +400,7 @@ def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer
     }
     for arm in ("primary", "secondary", "tertiary"):
         winding = windings[f"valid-transformer_{arm}"]
+        assert winding.units == (0 if offline_winding in (arm, "all") else 1)
         memberships = [
             (membership.collection, membership.child_object.name)
             for membership in result.get_supplemental_attributes_with_component(winding, PLEXOSMembership)
@@ -353,6 +412,61 @@ def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer
             (CollectionEnum.NodeFrom, f"{arm}-terminal"),
             (CollectionEnum.NodeTo, "star"),
         }
+
+
+def test_offline_three_winding_leg_is_written_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = System(name="source", auto_add_composed_components=True)
+    star = ACBus(name="star", number=4)
+    terminals = [ACBus(name=name, number=index) for index, name in enumerate(("p", "s", "t"), 1)]
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={
+                "name": "three-winding",
+                "star_bus": star,
+                "available_secondary": False,
+                "primary_star_arc": Arc(from_to=terminals[0], to_from=star),
+                "secondary_star_arc": Arc(from_to=terminals[1], to_from=star),
+                "tertiary_star_arc": Arc(from_to=terminals[2], to_from=star),
+            }
+        )
+    )
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        member.findtext("p:membership_id", namespaces=ns): objects.get(
+            member.findtext("p:child_object_id", namespaces=ns)
+        )
+        for member in root.findall("p:t_membership", ns)
+    }
+    units_ids = {
+        prop.findtext("p:property_id", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:name", namespaces=ns) == "Units"
+    }
+    units = {
+        memberships[data.findtext("p:membership_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in memberships
+        and data.findtext("p:property_id", namespaces=ns) in units_ids
+        and memberships[data.findtext("p:membership_id", namespaces=ns)]
+        in {"three-winding_primary", "three-winding_secondary", "three-winding_tertiary"}
+    }
+    assert units == {"three-winding_primary": 1, "three-winding_secondary": 0, "three-winding_tertiary": 1}
 
 
 def test_sienna_to_plexos_persists_supplemental_attributes(tmp_path):

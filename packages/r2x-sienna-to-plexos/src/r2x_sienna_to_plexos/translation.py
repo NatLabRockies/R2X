@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
+from collections import defaultdict
 from dataclasses import replace
 from importlib.resources import files
 from typing import Any, cast
@@ -9,6 +11,14 @@ from typing import Any, cast
 from infrasys.time_series_manager import TimeSeriesManager
 from infrasys.time_series_models import TimeSeriesStorageType
 from infrasys.utils.sqlite import create_in_memory_db
+from plexosdb import CollectionEnum
+from r2x_plexos.models import (
+    PLEXOSBattery,
+    PLEXOSLine,
+    PLEXOSMembership,
+    PLEXOSNode,
+    PLEXOSTransformer,
+)
 from r2x_sienna.models import PhaseShiftingTransformer3W, Transformer3W
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
@@ -36,6 +46,33 @@ from .getters_utils import (
     ensure_transformer_node_memberships,
     ensure_zone_consolidation,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _disable_devices_on_offline_nodes(system: System) -> None:
+    offline_nodes = {node.uuid: node.name for node in system.get_components(PLEXOSNode) if node.units <= 0}
+    if not offline_nodes:
+        return
+    offline_by_device = defaultdict(set)
+    for membership in system.get_supplemental_attributes(PLEXOSMembership):
+        if (
+            membership.collection in (CollectionEnum.Nodes, CollectionEnum.NodeFrom, CollectionEnum.NodeTo)
+            and membership.child_object.uuid in offline_nodes
+        ):
+            offline_by_device[membership.parent_object.uuid].add(offline_nodes[membership.child_object.uuid])
+    for device in system.get_components(PLEXOSBattery, PLEXOSLine, PLEXOSTransformer):
+        if device.units <= 0:
+            continue
+        offline = offline_by_device.get(device.uuid)
+        if offline:
+            logger.warning(
+                "Setting Units to 0 for %s %r because connected node(s) %s are unavailable",
+                type(device).__name__,
+                device.name,
+                ", ".join(repr(name) for name in sorted(offline)),
+            )
+            device.units = 0
 
 
 def _validate_three_winding_transformers(system: System, context: PluginContext) -> None:
@@ -141,5 +178,6 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     ensure_head_storage_generator_membership(context)
     ensure_tail_storage_generator_membership(context)
     ensure_pumped_hydro_storages_created(context)
+    _disable_devices_on_offline_nodes(plexos_system)
 
     return context.target_system

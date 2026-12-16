@@ -73,10 +73,17 @@ flowchart LR
 Three-winding transformer rules repeat the source class with different winding
 membership targets. The exporter helpers add the required PLEXOS memberships
 for nodes, lines, and transformers after rule application.
+Each winding's Units is enabled only when both the transformer and that winding
+are available.
 
 Bus base voltage is converted to kV without rounding, and bus voltage magnitude
 is exported in per unit. Missing or invalid values trigger warnings and use the
 PLEXOS defaults of 0 kV and 1 pu, respectively.
+
+Lines, transformer windings and batteries connected to an offline
+node are exported with `Units = 0`, with a warning naming the device and node.
+Otherwise, battery Units also reflects its Sienna availability.
+Generator Units is not changed based on the connected node.
 
 Three-winding resistance and reactance are converted from each winding's Sienna
 device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation

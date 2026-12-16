@@ -106,7 +106,7 @@ or non-finite magnitudes are left unset with a warning.
 Generator `category` selects the row family; see the category diagram and
 family details in [PLEXOS to Sienna](/R2X/how-to/plexos-to-sienna/).
 Generator `available` is true when its PLEXOS `units` count is greater than
-zero and false when it is zero.
+zero and false when it is zero, regardless of connected-bus availability.
 For thermal generators, `must_run` is true when the greater of `Must-Run Units`
 and `Commit` is positive. `Commit = -1` means commitment is optimized and
 does not itself require a unit to run. A positive requirement smaller than
@@ -133,8 +133,12 @@ nonzero VO&M charge is mapped because this can differ from PLEXOS.
 | `PLEXOSBattery` | `EnergyReservoirStorage` | `power_limits`, `efficiency`, `SOC`, `storage` capacity/target, `technology`, `bus`, `services` |
 | `PLEXOSStorage` | `HydroReservoir` | `initial_level`, `storage_level_limits`, `operation_cost`, `services` |
 
-Line and transformer availability likewise comes from their own `units` value;
-it is not inferred from connected nodes.
+Line, transformer, battery and load availability is also constrained
+by their connected buses. If an otherwise available device is connected to an
+unavailable bus, translation marks it unavailable and logs a warning identifying
+the device and bus. This applies to the values resolved by the PLEXOS parser for
+the selected model and scenarios; it does not validate every possible scenario
+or time-varying Units profile.
 
 Energy-type reservoirs use PLEXOS `Initial Volume / Max Volume` as their
 initial-level fraction, while storage limits are converted from GWh to MWh.

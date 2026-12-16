@@ -1289,7 +1289,7 @@ def ensure_line_node_memberships(context: PluginContext) -> None:
         if node is not None:
             return node
         if isinstance(bus, DCBus):
-            node = PLEXOSNode(name=bus_name, category="dc-node")
+            node = PLEXOSNode(name=bus_name, category="dc-node", units=int(bus.available))
             target_sys.add_component(node)
             nodes_by_name[bus_name] = node
             # Assign to region using the same area-name resolution as ACBus nodes

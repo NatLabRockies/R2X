@@ -858,14 +858,14 @@ def get_pump_turbine_efficiency(
 def get_gen_status(component: PLEXOSGenerator, context: PluginContext) -> Result[bool, Any]:
     """Get the commitment status of a generator (True when any units are online)."""
     value = getattr(component, "units", 0)
-    return Ok(int(value or 0) > 0)
+    return Ok(float(value or 0) > 0)
 
 
 @getter
 def get_available_from_units(component: Any, context: PluginContext) -> Result[bool, Any]:
     """Map a PLEXOS ``units`` count to a boolean availability flag."""
     value = getattr(component, "units", 0)
-    return Ok(int(value or 0) > 0)
+    return Ok(float(value or 0) > 0)
 
 
 @getter

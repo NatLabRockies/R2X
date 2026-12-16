@@ -11,6 +11,7 @@ from infrasys import SingleTimeSeries
 from infrasys.normalization import NormalizationByValue
 from loguru import logger
 from plexosdb import CollectionEnum
+from r2x_plexos import PLEXOSParser, set_scenario_priority
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSGenerator,
@@ -25,6 +26,7 @@ from r2x_plexos.models import (
     PLEXOSTransformer,
     PLEXOSZone,
 )
+from r2x_plexos.models.context import get_scenario_priority
 from r2x_plexos_to_sienna import utils as plexos_utils
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
 from r2x_plexos_to_sienna.translation import plexos_to_sienna
@@ -277,7 +279,7 @@ def test_plexos_line_power_fields_are_normalized(category, target_type, units):
         ("synchronous-condenser", SynchronousCondenser),
     ],
 )
-@pytest.mark.parametrize("units", [0, 2])
+@pytest.mark.parametrize("units", [0, 0.5, 2])
 def test_plexos_generator_availability_follows_units(category, target_type, units):
     source = _build_source_system()
     generator = source.get_component(PLEXOSGenerator, "GEN1")
@@ -290,6 +292,94 @@ def test_plexos_generator_availability_follows_units(category, target_type, unit
     translated = result.get_component(target_type, "GEN1")
     assert translated.available is (units > 0)
     assert translated.bus.available is (units > 0)
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"),
+    [
+        ("gas-cc", ThermalStandard),
+        ("thermal-multi-start", ThermalMultiStart),
+        ("hydro-dispatch", HydroDispatch),
+        ("pumped-hydro", HydroTurbine),
+        ("wind-ons", RenewableDispatch),
+        ("distpv", RenewableNonDispatch),
+        ("synchronous-condenser", SynchronousCondenser),
+    ],
+)
+def test_online_generator_on_offline_bus_keeps_units_availability(category, target_type, caplog):
+    source = _build_source_system()
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    generator.category = category
+    source.get_component(PLEXOSBattery, "BAT1").units = 1
+    source.get_component(PLEXOSNode, "NODE1").units = 0
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    assert result.get_component(target_type, "GEN1").available is True
+    assert result.get_component(EnergyReservoirStorage, "BAT1").available is False
+    assert generator.units == 1
+    assert "GEN1" not in caplog.text
+    assert "BAT1" in caplog.text and "NODE1" in caplog.text
+
+
+@pytest.mark.parametrize("offline_end", [CollectionEnum.NodeFrom, CollectionEnum.NodeTo])
+def test_online_branches_on_offline_bus_are_disabled(offline_end, caplog):
+    source = _build_source_system()
+    nodes = {
+        CollectionEnum.NodeFrom: source.get_component(PLEXOSNode, "NODE1"),
+        CollectionEnum.NodeTo: PLEXOSNode(name="NODE_2", voltage=115.0),
+    }
+    source.add_component(nodes[CollectionEnum.NodeTo])
+    nodes[offline_end].units = 0
+    for branch in (
+        PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1, units=1),
+        PLEXOSTransformer(name="TRANSFORMER1", resistance=0.01, reactance=0.1, units=1),
+    ):
+        source.add_component(branch)
+        for collection, node in nodes.items():
+            source.add_supplemental_attribute(
+                branch, PLEXOSMembership(collection=collection, parent_object=branch, child_object=node)
+            )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    for target_type, name in ((Line, "LINE1"), (Transformer2W, "TRANSFORMER1")):
+        assert result.get_component(target_type, name).available is False
+        assert source.get_component(PLEXOSLine if target_type is Line else PLEXOSTransformer, name).units == 1
+        assert name in caplog.text
+    assert nodes[offline_end].name in caplog.text
+
+
+def test_load_on_offline_node_is_disabled():
+    source = _build_source_system()
+    node = source.get_component(PLEXOSNode, "NODE1")
+    node.units = 0
+    node.load = 10.0
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    assert result.get_component(PowerLoad, "NODE1").available is False
+
+
+def test_scenario_enabled_generator_on_offline_bus_remains_available():
+    source = _build_source_system()
+    source.get_component(PLEXOSNode, "NODE1").units = 0
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    previous_priority = get_scenario_priority()
+    try:
+        set_scenario_priority({"Nodal Changes": 1})
+        PLEXOSParser()._process_component_properties(
+            generator,
+            [
+                {"property": "Units", "value": 0},
+                {"property": "Units", "value": 1, "scenario_name": "Nodal Changes"},
+            ],
+        )
+        assert generator.units == 1
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+        assert result.get_component(ThermalStandard, "GEN1").available is True
+    finally:
+        set_scenario_priority(previous_priority)
 
 
 def test_offline_branches_connected_to_offline_node_remain_unavailable():

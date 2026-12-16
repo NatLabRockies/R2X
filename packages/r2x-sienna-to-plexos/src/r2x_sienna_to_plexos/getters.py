@@ -1243,6 +1243,27 @@ def get_availability(source_component: object, context: PluginContext) -> Result
 
 
 @getter
+def get_3w_transformer_primary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_primary))
+
+
+@getter
+def get_3w_transformer_secondary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_secondary))
+
+
+@getter
+def get_3w_transformer_tertiary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_tertiary))
+
+
+@getter
 def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float | None, ValueError]:
     """Get the bus base voltage in kV without rounding."""
     voltage = source_component.base_voltage

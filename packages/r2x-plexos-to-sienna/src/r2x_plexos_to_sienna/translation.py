@@ -16,7 +16,7 @@ from r2x_plexos.models import (
     PLEXOSReserve,
     PLEXOSStorage,
 )
-from r2x_sienna.models import HydroPumpTurbine
+from r2x_sienna.models import ACBranch, DCBranch, EnergyReservoirStorage, HydroPumpTurbine, PowerLoad
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
@@ -35,6 +35,25 @@ from r2x_plexos_to_sienna.utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _disable_devices_on_offline_buses(system: System) -> None:
+    for device in system.get_components(PowerLoad, EnergyReservoirStorage, ACBranch, DCBranch):
+        if not device.available:
+            continue
+        if isinstance(device, (PowerLoad, EnergyReservoirStorage)):
+            buses = (device.bus,) if device.bus is not None else ()
+        else:
+            buses = (device.arc.from_to, device.arc.to_from)
+        offline = [bus.name for bus in buses if not bus.available]
+        if offline:
+            logger.warning(
+                "Marking %s %r unavailable because connected bus(es) %s are unavailable",
+                type(device).__name__,
+                device.name,
+                ", ".join(repr(name) for name in offline),
+            )
+            device.available = False
 
 
 @expose_plugin
@@ -128,6 +147,7 @@ def plexos_to_sienna(system: System, config: PlexosToSiennaConfig) -> System:
         _sync_time_series_for_source(storage, context)
 
     remove_unused_node_loads(context)
+    _disable_devices_on_offline_buses(sienna_sys)
     attach_constant_load_time_series(context)
     normalize_renewable_max_active_power_time_series(context)
     normalize_reserve_requirement_time_series(context)
