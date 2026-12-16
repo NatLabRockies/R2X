@@ -190,6 +190,26 @@ def test_plexos_node_voltage_units(voltage, magnitude, expected_base, expected_m
         assert bus.base_voltage.magnitude == pytest.approx(expected_base)
 
 
+@pytest.mark.parametrize("magnitude", [-0.1, float("nan"), float("inf"), float("-inf")])
+def test_plexos_node_invalid_voltage_magnitude(magnitude):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(PLEXOSNode(name="NODE", voltage=345.0, ac_voltage_magnitude=magnitude))
+
+    warnings = []
+    logger.enable("r2x_plexos_to_sienna")
+    sink = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    finally:
+        logger.remove(sink)
+        logger.disable("r2x_plexos_to_sienna")
+
+    bus = result.get_component(ACBus, "NODE")
+    assert bus.base_voltage.magnitude == pytest.approx(345.0)
+    assert bus.magnitude is None
+    assert any("NODE" in message and "magnitude" in message for message in warnings)
+
+
 def test_separate_translations_assign_node_numbers_independently():
     first = plexos_to_sienna(_build_source_system("FIRST_BUS"), config=PlexosToSiennaConfig())
     second = plexos_to_sienna(_build_source_system("SECOND_BUS"), config=PlexosToSiennaConfig())

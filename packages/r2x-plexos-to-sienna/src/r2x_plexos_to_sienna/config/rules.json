@@ -40,12 +40,12 @@
     "field_map": {
       "name": "name",
       "available": "units",
-      "category": "category",
-      "magnitude": "ac_voltage_magnitude"
+      "category": "category"
     },
     "getters": {
       "number": "get_node_number",
       "base_voltage": "get_base_voltage",
+      "magnitude": "get_node_voltage_magnitude",
       "bustype": "is_slack_bus",
       "area": "get_node_area",
       "load_zone": "get_node_zone",

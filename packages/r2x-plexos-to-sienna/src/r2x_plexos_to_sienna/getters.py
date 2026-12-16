@@ -318,6 +318,18 @@ def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[fl
 
 
 @getter
+def get_node_voltage_magnitude(component: PLEXOSNode, context: PluginContext) -> Result[float | None, Any]:
+    """Get the per-unit node voltage magnitude when finite and nonnegative."""
+    magnitude = component.ac_voltage_magnitude
+    if not math.isfinite(magnitude) or magnitude < 0:
+        logger.warning(
+            "Node '{}' has invalid voltage magnitude {}; leaving it unset", component.name, magnitude
+        )
+        return Ok(None)
+    return Ok(float(magnitude))
+
+
+@getter
 def get_node_ext(component: PLEXOSNode, context: PluginContext) -> Result[dict[str, Any], Any]:
     """Get the ext dictionary for a node."""
     if context is not None:
