@@ -78,14 +78,16 @@ flowchart LR
 | Source class | Target class | Direct fields | Computed properties |
 | --- | --- | --- | --- |
 | `PLEXOSZone` | `LoadZone` | `name`, `category`, `uuid` | `peak_active_power`, `peak_reactive_power` |
-| `PLEXOSNode` | `ACBus` | `name`, `uuid`, `category` | `number`, `base_voltage`, `magnitude`, `bustype`, `area`, `load_zone`, `angle`, `ext` |
+| `PLEXOSNode` | `ACBus` | `name`, `available` (`units`), `category`, `magnitude` (`ac_voltage_magnitude`) | `number`, `base_voltage`, `bustype`, `area`, `load_zone`, `angle`, `ext` |
 | `PLEXOSRegion` | `PowerLoad` | `name`, `uuid`, `category` | `bus`, `active_power`, `reactive_power`, `max_active_power`, `max_reactive_power`, `base_power` |
 | `PLEXOSPurchaser` | `PowerLoad` | `name`, `uuid`, `category` | `bus`, `active_power`, `available`, `max_active_power`, `reactive_power`, `max_reactive_power`, `base_power` |
 | `PLEXOSRegion` | `Area` | `name`, `category` | `load_response`, `peak_active_power`, `peak_reactive_power` |
 
 Node-to-region and purchaser-to-node memberships are used by the getters to
 resolve the target bus. A node's `load` time series is renamed to the target
-load's `active_power` time series.
+load's `active_power` time series. Node `voltage` supplies bus `base_voltage`
+in kV; missing or invalid values leave it unset with a warning. Bus `magnitude`
+comes from the per-unit `ac_voltage_magnitude`, which defaults to 1.
 
 ## Generator Properties
 

@@ -308,15 +308,13 @@ def get_node_zone(component: PLEXOSNode, context: PluginContext) -> Result[Any, 
 
 
 @getter
-def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float, Any]:
-    """Get the voltage of a node. Try 'voltage', then 'ac_voltage_magnitude', else default to 1.0."""
-    voltage = getattr(component, "voltage", 0.0)
-    if voltage and voltage != 0.0:
-        return Ok(float(voltage))
-    ac_voltage = getattr(component, "ac_voltage_magnitude", 0.0)
-    if ac_voltage and ac_voltage != 0.0:
-        return Ok(float(ac_voltage))
-    return Ok(1.0)
+def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float | None, Any]:
+    """Get the node's base voltage in kV, or leave it unset if unavailable."""
+    voltage = component.voltage
+    if not math.isfinite(voltage) or voltage <= 0:
+        logger.warning("Node '{}' has no valid base voltage in kV; leaving it unset", component.name)
+        return Ok(None)
+    return Ok(float(voltage))
 
 
 @getter

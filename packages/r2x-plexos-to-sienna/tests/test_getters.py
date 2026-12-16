@@ -145,16 +145,13 @@ def test_target_component_lookup_uses_index_and_preserves_duplicate_order():
     ]
 
 
-def test_get_base_voltage_all_branches():
-    node = cast(PLEXOSNode, types.SimpleNamespace(voltage=5.0))
-    result = cast(Result[float, Any], get_base_voltage(node, None))
+def test_get_base_voltage_all_branches(node_context):
+    node = PLEXOSNode(name="NODE", voltage=5.0)
+    result = get_base_voltage(node, node_context)
     assert result.value == 5.0
-    node = cast(PLEXOSNode, types.SimpleNamespace(voltage=0.0, ac_voltage_magnitude=7.0))
-    result = cast(Result[float, Any], get_base_voltage(node, None))
-    assert result.value == 7.0
-    node = cast(PLEXOSNode, types.SimpleNamespace(voltage=0.0, ac_voltage_magnitude=0.0))
-    result = cast(Result[float, Any], get_base_voltage(node, None))
-    assert result.value == 1.0
+    node = PLEXOSNode(name="NODE", voltage=0.0, ac_voltage_magnitude=1.03)
+    result = get_base_voltage(node, node_context)
+    assert result.value is None
 
 
 def test_get_node_area_and_zone_membership():
