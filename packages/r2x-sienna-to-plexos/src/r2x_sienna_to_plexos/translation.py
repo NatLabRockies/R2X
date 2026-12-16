@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from importlib.resources import files
 from typing import Any, cast
@@ -8,6 +9,7 @@ from typing import Any, cast
 from infrasys.time_series_manager import TimeSeriesManager
 from infrasys.time_series_models import TimeSeriesStorageType
 from infrasys.utils.sqlite import create_in_memory_db
+from r2x_sienna.models import PhaseShiftingTransformer3W, Transformer3W
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
 from r2x_core.rules import AllOfFilter, GetterFilter
@@ -36,6 +38,36 @@ from .getters_utils import (
 )
 
 
+def _validate_three_winding_transformers(system: System) -> None:
+    for transformer in system.get_components(Transformer3W, PhaseShiftingTransformer3W):
+        bases = (
+            ("base_power_12", transformer.base_power_12),
+            ("base_power_23", transformer.base_power_23),
+            ("base_power_13", transformer.base_power_13),
+        )
+        for field, value in bases:
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(
+                    f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}; "
+                    "the winding base must be finite and positive"
+                )
+
+        impedances = (
+            ("r_primary", transformer.r_primary),
+            ("x_primary", transformer.x_primary),
+            ("r_secondary", transformer.r_secondary),
+            ("x_secondary", transformer.x_secondary),
+            ("r_tertiary", transformer.r_tertiary),
+            ("x_tertiary", transformer.x_tertiary),
+        )
+        for field, value in impedances:
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}; "
+                    "the impedance must be finite"
+                )
+
+
 @expose_plugin
 def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     """
@@ -47,6 +79,7 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     Returns:
         The translated PLEXOS system.
     """
+    _validate_three_winding_transformers(system)
     context = PluginContext(source_system=system, config=config)
     rules_path = files("r2x_sienna_to_plexos.config") / "rules.json"
     rules = Rule.from_records(json.loads(rules_path.read_text()))

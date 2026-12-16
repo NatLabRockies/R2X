@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+import r2x_sienna_to_plexos.translation as translation_module
 from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
@@ -17,6 +18,7 @@ from r2x_plexos.models import (
     PLEXOSMembership,
     PLEXOSNode,
     PLEXOSReserve,
+    PLEXOSTransformer,
 )
 from r2x_sienna.models import (
     ACBus,
@@ -24,9 +26,11 @@ from r2x_sienna.models import (
     Area,
     EnergyReservoirStorage,
     Line,
+    PhaseShiftingTransformer3W,
     RenewableDispatch,
     Source,
     ThermalStandard,
+    Transformer3W,
     TransmissionInterface,
     VariableReserve,
 )
@@ -160,6 +164,73 @@ def test_sienna_to_plexos_returns_system():
 
     assert isinstance(result, System)
     assert result.name == "PLEXOS"
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize("base_field", ["base_power_12", "base_power_23", "base_power_13"])
+@pytest.mark.parametrize("invalid_base", [0.0, -1.0, float("nan"), float("inf")])
+def test_sienna_to_plexos_rejects_invalid_three_winding_base(transformer_type, base_field, invalid_base):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", base_field: invalid_base}
+    )
+    source.add_component(transformer)
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    message = str(exc_info.value)
+    assert "invalid-transformer" in message
+    assert base_field in message
+    assert str(invalid_base) in message
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
+def test_sienna_to_plexos_rejects_nonfinite_three_winding_impedance(transformer_type, impedance_field):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", impedance_field: float("nan")}
+    )
+    source.add_component(transformer)
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "invalid-transformer" in str(exc_info.value)
+    assert impedance_field in str(exc_info.value)
+    assert "nan" in str(exc_info.value)
+
+
+def test_three_winding_validation_precedes_rule_application(monkeypatch):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        Transformer3W.example().model_copy(update={"name": "invalid-transformer", "base_power_13": 0.0})
+    )
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before transformer validation"),
+    )
+
+    with pytest.raises(ValueError, match="invalid-transformer"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer_type):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(transformer_type.example().model_copy(update={"name": "valid-transformer"}))
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert {item.name for item in result.get_components(PLEXOSTransformer)} == {
+        "valid-transformer_primary",
+        "valid-transformer_secondary",
+        "valid-transformer_tertiary",
+    }
 
 
 def test_sienna_to_plexos_persists_supplemental_attributes(tmp_path):

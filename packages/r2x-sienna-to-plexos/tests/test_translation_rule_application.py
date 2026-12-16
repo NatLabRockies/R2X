@@ -503,6 +503,9 @@ def test_sienna_to_plexos_executes_full_pipeline(monkeypatch, tmp_path):
         def get_time_series_directory(self):
             return tmp_path
 
+        def get_components(self, *component_types):
+            return []
+
     def _mark(step_name):
         def _inner(_context):
             calls.append(step_name)

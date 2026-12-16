@@ -79,6 +79,9 @@ device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
 option to the same value as the PLEXOS transmission MVA Base in the exporter
 simulation configuration. The conversion retains Sienna's winding voltage-base
 convention; it does not change transformer voltage or tap settings.
+Before translation, all three winding bases must be finite and positive and
+all winding impedances must be finite. Otherwise translation raises an error
+identifying the transformer and invalid field instead of returning partial windings.
 
 ## Generator Properties
 
