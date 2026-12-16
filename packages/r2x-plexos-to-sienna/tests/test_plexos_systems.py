@@ -189,7 +189,7 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
             pump_load=30.0,
             pump_efficiency=81.0,
             vom_charge=vom,
-            units=1,
+            units=0 if name == "Plant_1" else 1,
         )
         system.add_component(unit)
         if vom and name == "Plant_1":
@@ -245,6 +245,8 @@ def test_pumped_hydro_units_attach_to_head_and_tail_reservoirs(plexos_2node_comp
     units = {unit.name: unit for unit in result.get_components(HydroPumpTurbine)}
     assert set(units) == {"Plant_1", "Plant_2"}
     unit = units["Plant_1"]
+    assert unit.available is False
+    assert units["Plant_2"].available is True
     assert unit.time_at_status == pytest.approx(1e4)
     assert unit.bus.name == "Node2"
     assert unit.efficiency.pump == pytest.approx(0.9)

@@ -22,6 +22,7 @@ from r2x_plexos.models import (
     PLEXOSRegion,
     PLEXOSReserve,
     PLEXOSStorage,
+    PLEXOSTransformer,
     PLEXOSZone,
 )
 from r2x_plexos_to_sienna import utils as plexos_utils
@@ -40,8 +41,10 @@ from r2x_sienna.models import (
     PowerLoad,
     RenewableDispatch,
     RenewableNonDispatch,
+    SynchronousCondenser,
     ThermalMultiStart,
     ThermalStandard,
+    Transformer2W,
     TransmissionInterface,
     TwoTerminalGenericHVDCLine,
     VariableReserve,
@@ -222,7 +225,8 @@ def test_separate_translations_assign_node_numbers_independently():
     ("category", "target_type"),
     [("line", Line), ("monitored-line", MonitoredLine)],
 )
-def test_plexos_line_power_fields_are_normalized(category, target_type):
+@pytest.mark.parametrize("units", [0, 1])
+def test_plexos_line_power_fields_are_normalized(category, target_type, units):
     source = _build_source_system()
     node2 = PLEXOSNode(name="NODE_2", voltage=115.0)
     source.add_component(node2)
@@ -234,6 +238,7 @@ def test_plexos_line_power_fields_are_normalized(category, target_type):
         max_flow=100.0,
         resistance=0.01,
         reactance=0.1,
+        units=units,
     )
     source.add_component(line)
     nodes = {node.name: node for node in source.get_components(PLEXOSNode)}
@@ -252,11 +257,68 @@ def test_plexos_line_power_fields_are_normalized(category, target_type):
 
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
     translated = result.get_component(target_type, "LINE1")
+    assert translated.available is bool(units)
     assert translated.rating == pytest.approx(1.0)
     assert translated.active_power_flow == pytest.approx(0.25)
     if category == "monitored-line":
         assert translated.flow_limits.from_to == pytest.approx(1.0)
         assert translated.flow_limits.to_from == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"),
+    [
+        ("gas-cc", ThermalStandard),
+        ("thermal-multi-start", ThermalMultiStart),
+        ("hydro-dispatch", HydroDispatch),
+        ("pumped-hydro", HydroTurbine),
+        ("wind-ons", RenewableDispatch),
+        ("distpv", RenewableNonDispatch),
+        ("synchronous-condenser", SynchronousCondenser),
+    ],
+)
+@pytest.mark.parametrize("units", [0, 2])
+def test_plexos_generator_availability_follows_units(category, target_type, units):
+    source = _build_source_system()
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    generator.category = category
+    generator.units = units
+    source.get_component(PLEXOSNode, "NODE1").units = 0 if units == 0 else 1
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    translated = result.get_component(target_type, "GEN1")
+    assert translated.available is (units > 0)
+    assert translated.bus.available is (units > 0)
+
+
+def test_offline_branches_connected_to_offline_node_remain_unavailable():
+    source = _build_source_system()
+    offline_node = source.get_component(PLEXOSNode, "NODE1")
+    offline_node.units = 0
+    online_node = PLEXOSNode(name="NODE_2", voltage=115.0)
+    source.add_component(online_node)
+    line = PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1, units=0)
+    transformer = PLEXOSTransformer(name="TRANSFORMER1", resistance=0.01, reactance=0.1, units=0)
+    for branch in (line, transformer):
+        source.add_component(branch)
+        for collection, node in (
+            (CollectionEnum.NodeFrom, offline_node),
+            (CollectionEnum.NodeTo, online_node),
+        ):
+            source.add_supplemental_attribute(
+                branch,
+                PLEXOSMembership(collection=collection, parent_object=branch, child_object=node),
+            )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    bus = result.get_component(ACBus, "NODE1")
+    assert bus.available is False
+    for target_type, name in ((Line, "LINE1"), (Transformer2W, "TRANSFORMER1")):
+        translated = result.get_component(target_type, name)
+        assert translated.available is False
+        assert translated.arc.from_to == bus
 
 
 def test_plexos_to_sienna_translates_region_to_area():
@@ -913,7 +975,8 @@ def test_plexos_hydro_natural_inflow_time_series_translates_to_inflow():
     assert result.list_time_series(reservoir, name="natural_inflow") == []
 
 
-def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
+@pytest.mark.parametrize("units", [0, 1])
+def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path, units):
     source = _build_source_system()
     source.base_power = 200.0
     node2 = PLEXOSNode(name="NODE_2", voltage=115.0)
@@ -933,6 +996,7 @@ def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
         fixed_flow=40.0,
         min_flow=-50.0,
         max_flow=100.0,
+        units=units,
     )
     source.add_component(line)
     for collection, node_name in (
@@ -951,6 +1015,7 @@ def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
 
     translated = result.get_component(TwoTerminalGenericHVDCLine, "HVDC1")
+    assert translated.available is bool(units)
     assert translated.active_power_flow == pytest.approx(0.4)
     assert translated.active_power_limits_from.min == pytest.approx(-0.5)
     assert translated.active_power_limits_from.max == pytest.approx(1.0)

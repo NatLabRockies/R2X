@@ -157,6 +157,7 @@
       "category": "category"
     },
     "getters": {
+      "available": "get_available_from_units",
       "b": "get_line_susceptance",
       "g": "get_line_conductance",
       "arc": "get_line_arc",
@@ -197,6 +198,7 @@
       "category": "category"
     },
     "getters": {
+      "available": "get_available_from_units",
       "b": "get_line_susceptance",
       "g": "get_line_conductance",
       "arc": "get_line_arc",
@@ -229,6 +231,7 @@
       "r": "resistance"
     },
     "getters": {
+      "available": "get_available_from_units",
       "arc": "get_line_arc",
       "active_power_flow": "get_line_active_power_flow",
       "active_power_limits_from": "get_active_power_limits_from",
@@ -266,6 +269,7 @@
       "r": "resistance"
     },
     "getters": {
+      "available": "get_available_from_units",
       "arc": "get_line_arc",
       "rating": "get_trf_rating",
       "active_power_flow": "get_trf_active_power_flow",
@@ -301,6 +305,7 @@
       "r": "resistance"
     },
     "getters": {
+      "available": "get_available_from_units",
       "arc": "get_line_arc",
       "rating": "get_trf_rating",
       "active_power_flow": "get_trf_active_power_flow",
@@ -333,6 +338,7 @@
       "r": "resistance"
     },
     "getters": {
+      "available": "get_available_from_units",
       "arc": "get_line_arc",
       "rating": "get_trf_rating",
       "active_power_flow": "get_trf_active_power_flow",
@@ -412,6 +418,7 @@
       "reactive_power_limits": "get_gen_reactive_power_limits_mvar",
       "must_run": "get_gen_must_run",
       "prime_mover_type": "get_prime_mover_type",
+      "available": "get_available_from_units",
       "status": "get_gen_status",
       "time_at_status": "get_time_at_status",
       "operation_cost": "get_thermal_operation_cost",
@@ -451,6 +458,7 @@
       "active_power_limits": "get_gen_active_power_limits_mw",
       "reactive_power_limits": "get_gen_reactive_power_limits_mvar",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "time_at_status": "get_time_at_status",
       "status": "get_gen_status",
       "services": "get_device_services",
@@ -487,6 +495,7 @@
       "active_power_limits": "get_gen_active_power_limits_mw",
       "reactive_power_limits": "get_gen_reactive_power_limits_mvar",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "services": "get_device_services",
       "operation_cost": "get_hydro_gen_operation_cost",
       "ramp_limits": "get_gen_ramp_limits",
@@ -523,6 +532,7 @@
       "active_power_limits_pump": "get_gen_pump_active_power_limits_mw",
       "reactive_power_limits": "get_gen_reactive_power_limits_mvar",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "services": "get_device_services",
       "operation_cost": "get_hydro_gen_operation_cost",
       "efficiency": "get_pump_turbine_efficiency",
@@ -593,6 +603,7 @@
       "reactive_power": "get_gen_reactive_power",
       "rating": "get_gen_rating",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "prime_mover_type": "get_prime_mover_type",
       "services": "get_device_services",
       "power_factor": "get_gen_power_factor"
@@ -624,6 +635,7 @@
       "reactive_power": "get_gen_reactive_power",
       "rating": "get_gen_rating",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "services": "get_device_services",
       "power_factor": "get_gen_power_factor",
       "prime_mover_type": "get_prime_mover_type"
@@ -654,6 +666,7 @@
       "reactive_power": "get_gen_reactive_power",
       "rating": "get_gen_rating",
       "base_power": "get_gen_base_power",
+      "available": "get_available_from_units",
       "services": "get_device_services",
       "reactive_power_limits": "get_gen_reactive_power_limits_mvar",
       "active_power_losses": "get_gen_active_power_losses"

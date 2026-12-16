@@ -399,7 +399,10 @@ def test_plexos_transformer_tap_rule_uses_current_fields(tmp_path, target_type: 
         ("phase-shifting-transformer", "PhaseShiftingTransformer"),
     ],
 )
-def test_plexos_transformers_translate_to_sienna_models(tmp_path, category: str, target_name: str) -> None:
+@pytest.mark.parametrize("units", [0, 1])
+def test_plexos_transformers_translate_to_sienna_models(
+    tmp_path, category: str, target_name: str, units: int
+) -> None:
     from plexosdb import CollectionEnum
     from r2x_plexos.models import PLEXOSMembership, PLEXOSNode, PLEXOSTransformer
     from r2x_sienna import models as sienna_models
@@ -417,6 +420,7 @@ def test_plexos_transformers_translate_to_sienna_models(tmp_path, category: str,
         ac_tap_ratio=1.0,
         ac_fixed_shift_angle=30.0,
         ac_line_charging_susceptance=0.02,
+        units=units,
     )
     context.source_system.add_component(transformer)
     node_from = PLEXOSNode(name="NODE1")
@@ -442,6 +446,7 @@ def test_plexos_transformers_translate_to_sienna_models(tmp_path, category: str,
     apply_rules_to_context(context)
 
     translated = context.target_system.get_component(getattr(sienna_models, target_name), "XFMR1")
+    assert translated.available is bool(units)
     assert translated.primary_shunt.real == 0.0
     assert translated.primary_shunt.imag == 0.02
     assert translated.base_power == 100.0
