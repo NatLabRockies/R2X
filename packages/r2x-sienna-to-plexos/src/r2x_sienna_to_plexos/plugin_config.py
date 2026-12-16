@@ -25,3 +25,9 @@ class SiennaToPlexosConfig(PluginConfig):
         default="weekly",
         description="Output resolution for hydro budget time series.",
     )
+    plexos_mva_base: float = Field(
+        default=100.0,
+        gt=0,
+        allow_inf_nan=False,
+        description="PLEXOS transmission MVA base used for three-winding transformer impedances.",
+    )

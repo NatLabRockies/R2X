@@ -68,11 +68,17 @@ flowchart LR
 | `LoadZone` | `PLEXOSZone` | `name`, `uuid`, `category` | `units` |
 | `Line` / `MonitoredLine` | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance`, `uuid` | `losses`, `flow_limits`, `wheeling_charges`, `units` |
 | HVDC line variants | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance` where available, `uuid` | `losses`, `flow_limits`, `units` |
-| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `resistance`/`reactance`, `uuid` | `rating`, `susceptance`, `units` |
+| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `uuid` | `resistance`/`reactance` for three-winding transformers, `rating`, `susceptance`, `units` |
 
 Three-winding transformer rules repeat the source class with different winding
 membership targets. The exporter helpers add the required PLEXOS memberships
 for nodes, lines, and transformers after rule application.
+
+Three-winding resistance and reactance are converted from each winding's Sienna
+device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
+option to the same value as the PLEXOS transmission MVA Base in the exporter
+simulation configuration. The conversion retains Sienna's winding voltage-base
+convention; it does not change transformer voltage or tap settings.
 
 ## Generator Properties
 

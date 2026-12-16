@@ -268,11 +268,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_primary",
-      "resistance": "r_primary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_primary_reactance",
+      "resistance": "get_3w_transformer_primary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_primary_name",
       "uuid": "get_3w_transformer_primary_uuid",
@@ -289,11 +287,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_secondary",
-      "resistance": "r_secondary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_secondary_reactance",
+      "resistance": "get_3w_transformer_secondary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_secondary_name",
       "uuid": "get_3w_transformer_secondary_uuid",
@@ -310,11 +306,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_tertiary",
-      "resistance": "r_tertiary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_tertiary_reactance",
+      "resistance": "get_3w_transformer_tertiary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_tertiary_name",
       "uuid": "get_3w_transformer_tertiary_uuid",
@@ -331,11 +325,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_primary",
-      "resistance": "r_primary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_primary_reactance",
+      "resistance": "get_3w_transformer_primary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_primary_name",
       "uuid": "get_3w_transformer_primary_uuid",
@@ -352,11 +344,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_secondary",
-      "resistance": "r_secondary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_secondary_reactance",
+      "resistance": "get_3w_transformer_secondary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_secondary_name",
       "uuid": "get_3w_transformer_secondary_uuid",
@@ -373,11 +363,9 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_tertiary",
-      "resistance": "r_tertiary"
-    },
     "getters": {
+      "reactance": "get_3w_transformer_tertiary_reactance",
+      "resistance": "get_3w_transformer_tertiary_resistance",
       "units": "get_availability",
       "name": "get_3w_transformer_tertiary_name",
       "uuid": "get_3w_transformer_tertiary_uuid",

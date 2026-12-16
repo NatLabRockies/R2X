@@ -4,7 +4,9 @@ import json
 import types
 from importlib.resources import files
 
+import pytest
 from r2x_sienna_to_plexos import translation as translation_module
+from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 from sienna_to_plexos_test_utils import make_store
 
 from r2x_core import PluginConfig, PluginContext, Rule, System, apply_rules_to_context
@@ -17,6 +19,91 @@ def make_context_and_rules(tmp_path):
     store = make_store(tmp_path, config)
     context = PluginContext(config=config, store=store)
     return context, rules
+
+
+@pytest.mark.parametrize("source_type", ["Transformer3W", "PhaseShiftingTransformer3W"])
+@pytest.mark.parametrize(
+    ("bases", "values", "target_base", "expected"),
+    [
+        (
+            (441.0, 441.0, 441.0),
+            ((0.0441, 0.441), (-0.02205, 0.2205), (0.00882, -0.0882)),
+            100.0,
+            ((0.01, 0.1), (-0.005, 0.05), (0.002, -0.02)),
+        ),
+        (
+            (129.0, 129.0, 129.0),
+            ((0.0129, 0.129), (0.0258, 0.258), (0.0387, 0.387)),
+            100.0,
+            ((0.01, 0.1), (0.02, 0.2), (0.03, 0.3)),
+        ),
+        (
+            (150.0, 250.0, 94.0),
+            ((0.015, 0.15), (0.05, 0.5), (0.0282, 0.282)),
+            200.0,
+            ((0.02, 0.2), (0.04, 0.4), (0.06, 0.6)),
+        ),
+        (
+            (100.0, 100.0, 100.0),
+            ((0.01, 0.1), (0.02, 0.2), (0.03, 0.3)),
+            100.0,
+            ((0.01, 0.1), (0.02, 0.2), (0.03, 0.3)),
+        ),
+    ],
+)
+def test_three_winding_impedances_use_plexos_base(
+    tmp_path, source_type, bases, values, target_base, expected
+):
+    import r2x_sienna.models as sienna_models
+    from r2x_plexos.models import PLEXOSTransformer
+
+    context, rules = make_context_and_rules(tmp_path)
+    context.config = SiennaToPlexosConfig(plexos_mva_base=target_base)
+    component_type = getattr(sienna_models, source_type)
+    transformer = component_type.example().model_copy(
+        update={
+            "name": "three-winding",
+            "base_power_12": bases[0],
+            "base_power_23": bases[1],
+            "base_power_13": bases[2],
+            "r_primary": values[0][0],
+            "x_primary": values[0][1],
+            "r_secondary": values[1][0],
+            "x_secondary": values[1][1],
+            "r_tertiary": values[2][0],
+            "x_tertiary": values[2][1],
+        }
+    )
+    context.source_system = System(name="source", system_base=100.0, auto_add_composed_components=True)
+    context.source_system.add_component(transformer)
+    context.target_system = System(name="target", auto_add_composed_components=True)
+    context.rules = tuple(rule for rule in rules if rule.source_type == source_type)
+
+    result = apply_rules_to_context(context)
+
+    assert result.failed_rules == 0
+    windings = {item.name: item for item in context.target_system.get_components(PLEXOSTransformer)}
+    assert len(windings) == 3
+    for winding, (resistance, reactance) in zip(("primary", "secondary", "tertiary"), expected, strict=True):
+        target = windings[f"three-winding_{winding}"]
+        assert target.resistance == pytest.approx(resistance)
+        assert target.reactance == pytest.approx(reactance)
+
+
+def test_three_winding_impedance_rejects_invalid_winding_base(tmp_path):
+    from r2x_sienna.models import Transformer3W
+
+    context, rules = make_context_and_rules(tmp_path)
+    transformer = Transformer3W.example().model_copy(update={"base_power_12": 0.0})
+    context.source_system = System(name="source", system_base=100.0, auto_add_composed_components=True)
+    context.source_system.add_component(transformer)
+    context.target_system = System(name="target", auto_add_composed_components=True)
+    context.rules = tuple(rule for rule in rules if rule.source_type == "Transformer3W")
+
+    result = apply_rules_to_context(context)
+
+    assert result.failed_rules == 1
+    assert "Invalid three-winding transformer base power" in (result.rule_results[0].error or "")
 
 
 def test_sienna_area_translates_to_node(tmp_path):

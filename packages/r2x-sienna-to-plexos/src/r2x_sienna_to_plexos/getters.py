@@ -1626,6 +1626,61 @@ def get_3w_transformer_susceptance(
     return Ok(float(b))
 
 
+def _convert_3w_impedance(
+    value: float, winding_base: float, context: PluginContext
+) -> Result[float, ValueError]:
+    target_base = getattr(context.config, "plexos_mva_base", 100.0)
+    if not math.isfinite(winding_base) or winding_base <= 0:
+        return Err(ValueError(f"Invalid three-winding transformer base power: {winding_base}"))
+    if not math.isfinite(target_base) or target_base <= 0:
+        return Err(ValueError(f"Invalid PLEXOS transmission MVA base: {target_base}"))
+    if not math.isfinite(value):
+        return Err(ValueError(f"Invalid three-winding transformer impedance: {value}"))
+    return Ok(value * target_base / winding_base)
+
+
+@getter
+def get_3w_transformer_primary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_primary, source_component.base_power_12, context)
+
+
+@getter
+def get_3w_transformer_primary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_primary, source_component.base_power_12, context)
+
+
+@getter
+def get_3w_transformer_secondary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_secondary, source_component.base_power_23, context)
+
+
+@getter
+def get_3w_transformer_secondary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_secondary, source_component.base_power_23, context)
+
+
+@getter
+def get_3w_transformer_tertiary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_tertiary, source_component.base_power_13, context)
+
+
+@getter
+def get_3w_transformer_tertiary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_tertiary, source_component.base_power_13, context)
+
+
 @getter
 def get_3w_transformer_primary_name(
     source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
