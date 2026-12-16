@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import types
@@ -90,6 +91,7 @@ from .getters_mappings import (
 
 FLOW_CLIP_MEMO_TEXT = "Setting fixed value of \u00b199999 to flows greater/less than \u00b1100000"
 RAMPING_THRESHOLD = 0.1  # MW/min
+_voltage_logger = logging.getLogger(__name__)
 
 
 def _source_system(context: PluginContext) -> Any:
@@ -1241,10 +1243,33 @@ def get_availability(source_component: object, context: PluginContext) -> Result
 
 
 @getter
-def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float, ValueError]:
-    """Extract AC voltage magnitude from base_voltage Quantity."""
-    value = get_magnitude(source_component.base_voltage)
-    return Ok(round(float(value), 1) if value is not None else 0.0)
+def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float | None, ValueError]:
+    """Get the bus base voltage in kV without rounding."""
+    voltage = source_component.base_voltage
+    value = float(voltage.to("kV").magnitude) if voltage is not None else None
+    if value is None or not math.isfinite(value) or value <= 0:
+        _voltage_logger.warning(
+            "Bus '%s' has no valid base voltage in kV; PLEXOS will use its 0 kV default",
+            source_component.name,
+        )
+        return Ok(None)
+    return Ok(value)
+
+
+@getter
+def get_bus_voltage_magnitude_pu(
+    source_component: ACBus, context: PluginContext
+) -> Result[float | None, ValueError]:
+    """Get the bus voltage magnitude in per unit."""
+    magnitude = source_component.magnitude
+    if magnitude is None or not math.isfinite(magnitude) or magnitude < 0:
+        _voltage_logger.warning(
+            "Bus '%s' has missing or invalid voltage magnitude %s; PLEXOS will use its 1 pu default",
+            source_component.name,
+            magnitude,
+        )
+        return Ok(None)
+    return Ok(float(magnitude))
 
 
 @getter

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
 import pytest
@@ -43,6 +45,7 @@ from r2x_sienna.models.enums import (
     ThermalFuels,
 )
 from r2x_sienna.models.named_tuples import FromTo_ToFrom, InputOutput, MinMax, UpDown
+from r2x_sienna.units import Voltage
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 from r2x_sienna_to_plexos.translation import sienna_to_plexos
 
@@ -368,6 +371,93 @@ def test_sienna_to_plexos_translates_buses_to_nodes():
     node_names = {n.name for n in nodes}
     assert "Bus-1" in node_names
     assert "Bus-2" in node_names
+
+
+@pytest.mark.parametrize(
+    ("base_voltage", "magnitude", "expected_voltage"),
+    [(15.75, 1.0234, 15.75), (Voltage(15750.0, "V"), 0.0, 15.75)],
+)
+def test_sienna_to_plexos_preserves_bus_voltage(base_voltage, magnitude, expected_voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(ACBus(name="BUS", number=1, base_voltage=base_voltage, magnitude=magnitude))
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    node = result.get_component(PLEXOSNode, "BUS")
+    assert node.voltage == pytest.approx(expected_voltage)
+    assert node.ac_voltage_magnitude == pytest.approx(magnitude)
+
+
+@pytest.mark.parametrize("magnitude", [None, float("nan"), float("inf"), -0.1])
+def test_sienna_to_plexos_warns_when_bus_magnitude_cannot_be_exported(magnitude, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        ACBus(name="BUS", number=1, base_voltage=115.0).model_copy(update={"magnitude": magnitude})
+    )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.getters"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSNode, "BUS").ac_voltage_magnitude == 1.0
+    assert any("BUS" in record.message and "magnitude" in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize("base_voltage", [None, 0.0, float("inf")])
+def test_sienna_to_plexos_warns_when_bus_base_voltage_is_missing(base_voltage, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(ACBus(name="BUS", number=1, base_voltage=base_voltage, magnitude=1.02))
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.getters"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    node = result.get_component(PLEXOSNode, "BUS")
+    assert node.voltage == 0.0
+    assert node.ac_voltage_magnitude == pytest.approx(1.02)
+    assert any("BUS" in record.message and "base voltage" in record.message for record in caplog.records)
+
+
+def test_sienna_to_plexos_writes_bus_voltage_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(ACBus(name="BUS", number=1, base_voltage=15.75, magnitude=1.0234))
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    exporter = PLEXOSExporter.from_context(
+        PluginContext(system=result, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    )
+    exporter.on_export().unwrap()
+
+    xml_path = next(tmp_path.glob("*.xml"))
+    root = ET.parse(xml_path).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        membership.findtext("p:membership_id", namespaces=ns): membership.findtext(
+            "p:collection_id", namespaces=ns
+        )
+        for membership in root.findall("p:t_membership", ns)
+        if objects.get(membership.findtext("p:child_object_id", namespaces=ns)) == "BUS"
+    }
+    property_names = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:collection_id", namespaces=ns) in memberships.values()
+        and prop.findtext("p:name", namespaces=ns) in {"Voltage", "AC Voltage Magnitude"}
+    }
+    properties = {
+        property_names[data.findtext("p:property_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in memberships
+        and data.findtext("p:property_id", namespaces=ns) in property_names
+    }
+    assert properties == {"Voltage": 15.75, "AC Voltage Magnitude": 1.0234}
 
 
 def test_sienna_to_plexos_translates_thermal_generator():

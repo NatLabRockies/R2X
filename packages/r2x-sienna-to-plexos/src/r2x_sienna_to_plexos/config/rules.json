@@ -12,6 +12,7 @@
       "category": "get_node_category",
       "units": "get_availability",
       "voltage": "get_voltage_kv",
+      "ac_voltage_magnitude": "get_bus_voltage_magnitude_pu",
       "is_slack_bus": "is_slack_bus",
       "load_participation_factor": "get_load_participation_factor"
     },

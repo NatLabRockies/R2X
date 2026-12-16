@@ -63,7 +63,7 @@ flowchart LR
 
 | Source class | Target class | Direct fields | Computed properties |
 | --- | --- | --- | --- |
-| `ACBus` | `PLEXOSNode` | `name`, `uuid` | `category`, `slack` flag, `load_participation`, `units`, `voltage` |
+| `ACBus` | `PLEXOSNode` | `name`, `uuid` | `ac_voltage_magnitude`, `category`, `slack` flag, `load_participation`, `units`, `voltage` |
 | `Area` | `PLEXOSRegion` | `name`, `uuid`, `category` | `ext`, `load`, `units` |
 | `LoadZone` | `PLEXOSZone` | `name`, `uuid`, `category` | `units` |
 | `Line` / `MonitoredLine` | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance`, `uuid` | `losses`, `flow_limits`, `wheeling_charges`, `units` |
@@ -73,6 +73,10 @@ flowchart LR
 Three-winding transformer rules repeat the source class with different winding
 membership targets. The exporter helpers add the required PLEXOS memberships
 for nodes, lines, and transformers after rule application.
+
+Bus base voltage is converted to kV without rounding, and bus voltage magnitude
+is exported in per unit. Missing or invalid values trigger warnings and use the
+PLEXOS defaults of 0 kV and 1 pu, respectively.
 
 Three-winding resistance and reactance are converted from each winding's Sienna
 device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
