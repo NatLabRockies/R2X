@@ -10,6 +10,7 @@ from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
 from infrasys.value_curves import IncrementalCurve, InputOutputCurve
+from plexosdb import CollectionEnum
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSGenerator,
@@ -312,15 +313,43 @@ def test_three_winding_validation_precedes_rule_application(monkeypatch):
 @pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
 def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer_type):
     source = System(name="source", auto_add_composed_components=True)
-    source.add_component(transformer_type.example().model_copy(update={"name": "valid-transformer"}))
+    star = ACBus(name="star", number=4)
+    primary = ACBus(name="primary-terminal", number=1)
+    secondary = ACBus(name="secondary-terminal", number=2)
+    tertiary = ACBus(name="tertiary-terminal", number=3)
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={
+                "name": "valid-transformer",
+                "star_bus": star,
+                "primary_star_arc": Arc(from_to=primary, to_from=star),
+                "secondary_star_arc": Arc(from_to=secondary, to_from=star),
+                "tertiary_star_arc": Arc(from_to=tertiary, to_from=star),
+            }
+        )
+    )
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
 
-    assert {item.name for item in result.get_components(PLEXOSTransformer)} == {
+    windings = {item.name: item for item in result.get_components(PLEXOSTransformer)}
+    assert set(windings) == {
         "valid-transformer_primary",
         "valid-transformer_secondary",
         "valid-transformer_tertiary",
     }
+    for arm in ("primary", "secondary", "tertiary"):
+        winding = windings[f"valid-transformer_{arm}"]
+        memberships = [
+            (membership.collection, membership.child_object.name)
+            for membership in result.get_supplemental_attributes_with_component(winding, PLEXOSMembership)
+            if membership.parent_object == winding
+            and membership.collection in (CollectionEnum.NodeFrom, CollectionEnum.NodeTo)
+        ]
+        assert len(memberships) == 2
+        assert set(memberships) == {
+            (CollectionEnum.NodeFrom, f"{arm}-terminal"),
+            (CollectionEnum.NodeTo, "star"),
+        }
 
 
 def test_sienna_to_plexos_persists_supplemental_attributes(tmp_path):
