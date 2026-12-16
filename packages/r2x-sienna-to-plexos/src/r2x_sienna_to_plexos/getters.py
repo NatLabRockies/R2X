@@ -844,7 +844,7 @@ def _attach_generator_time_series(
 
         if ts.name == "max_active_power":
             max_mw = _get_max_active_power_time_series_capacity_mw(source_gen)
-            if max_mw is not None and max_mw > 0.0:
+            if max_mw is not None:
                 data = data * max_mw
 
         if target_ts_name == "hydro_budget":
@@ -2100,19 +2100,23 @@ def get_pumped_hydro_generator_units(
 
 
 def _get_generator_capacity_mw(source_component: object) -> float | None:
+    limit = _get_minmax_value(getattr(source_component, "active_power_limits", None), "max")
+    if limit is not None:
+        if not math.isfinite(limit) or limit < 0:
+            raise ValueError(
+                f"Invalid maximum active power limit for {getattr(source_component, 'name', source_component)!r}: {limit}"
+            )
+        capacity = limit * resolve_base_power(source_component)
+        if not math.isfinite(capacity) or capacity < 0:
+            raise ValueError(
+                f"Invalid maximum capacity for {getattr(source_component, 'name', source_component)!r}: {capacity}"
+            )
+        return capacity
+
     rating = getattr(source_component, "rating", None)
     rating_value = get_magnitude(rating)
     if rating_value is not None:
         return abs(float(rating_value) * resolve_base_power(source_component))
-
-    limits = getattr(source_component, "active_power_limits", None)
-    if isinstance(limits, dict):
-        max_value = limits.get("max")
-        magnitude = get_magnitude(max_value)
-        if magnitude is None and isinstance(max_value, int | float):
-            magnitude = float(max_value)
-        if magnitude is not None:
-            return abs(float(magnitude) * resolve_base_power(source_component))
 
     try:
         value = sienna_get_max_active_power(source_component)
@@ -2126,24 +2130,20 @@ def _get_generator_capacity_mw(source_component: object) -> float | None:
 
 
 def _get_max_active_power_time_series_capacity_mw(source_component: object) -> float | None:
-    if isinstance(source_component, (ThermalStandard, ThermalMultiStart, HydroDispatch)):
-        try:
-            value = sienna_get_max_active_power(source_component)
-        except (TypeError, NotImplementedError, AttributeError, KeyError):
-            value = None
-        if value is not None:
-            return abs(float(value))
+    if isinstance(source_component, Source):
+        # Source profiles are already in MW, unlike normalized generator profiles.
+        return None
 
     return _get_generator_capacity_mw(source_component)
 
 
 @getter
 def get_max_capacity(source_component: object, context: PluginContext) -> Result[float, ValueError]:
-    """Extract maximum capacity in MW from rating, active_power_limits, or max_active_power.
-
-    When rating is available, max_capacity must match rating exactly.
-    """
-    capacity = _get_generator_capacity_mw(source_component)
+    """Extract maximum capacity in MW, preferring the active-power limit to the rating."""
+    try:
+        capacity = _get_generator_capacity_mw(source_component)
+    except ValueError as exc:
+        return Err(exc)
     if capacity is not None:
         return Ok(round(capacity, 2))
     return Err(ValueError("active_power_limits or rating missing"))

@@ -128,6 +128,10 @@ All of the following Sienna source classes export as `PLEXOSGenerator`:
 The target PLEXOS category is assigned by the rule defaults and source family.
 This is the reverse of PLEXOS-to-Sienna category selection: Sienna's richer
 technology classes collapse into the single PLEXOS generator model.
+`Max Capacity` uses `active_power_limits.max` converted from the generator's
+per-unit base to MW when present, including when it is zero. When that limit
+is absent, it falls back to the generator rating. The separate `Rating` property
+continues to use the Sienna rating.
 
 ## Storage, Reserves, and Interfaces
 

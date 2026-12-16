@@ -177,6 +177,65 @@ def test_sienna_to_plexos_returns_system():
     assert result.name == "PLEXOS"
 
 
+@pytest.mark.parametrize("maximum", [0.8, 0.0])
+def test_generator_max_capacity_uses_active_power_limit(tmp_path, maximum):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    generator = source.get_component(ThermalStandard, "THERM1")
+    generator.rating = 1.2
+    generator.active_power_limits = MinMax(min=0.0, max=maximum)
+
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    translated = target.get_component(PLEXOSGenerator, "THERM1")
+    assert translated.max_capacity == pytest.approx(maximum * 100.0)
+    assert translated.rating == pytest.approx(120.0)
+    assert generator.active_power_limits.max == maximum
+
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    generator_ids = {
+        obj.findtext("p:object_id", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+        if obj.findtext("p:name", namespaces=ns) == "THERM1"
+    }
+    memberships = [
+        member
+        for member in root.findall("p:t_membership", ns)
+        if member.findtext("p:child_object_id", namespaces=ns) in generator_ids
+    ]
+    membership_ids = {member.findtext("p:membership_id", namespaces=ns) for member in memberships}
+    collection_ids = {member.findtext("p:collection_id", namespaces=ns) for member in memberships}
+    properties = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+    }
+    values = {
+        properties[data.findtext("p:property_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in membership_ids
+        and properties.get(data.findtext("p:property_id", namespaces=ns)) in {"Max Capacity", "Rating"}
+    }
+    if "Max Capacity" not in values:
+        defaults = [
+            float(prop.findtext("p:default_value", namespaces=ns))
+            for prop in root.findall("p:t_property", ns)
+            if prop.findtext("p:name", namespaces=ns) == "Max Capacity"
+            and prop.findtext("p:collection_id", namespaces=ns) in collection_ids
+        ]
+        assert defaults == [0.0]
+        values["Max Capacity"] = defaults[0]
+    assert values == {"Max Capacity": maximum * 100.0, "Rating": 120.0}
+
+
 @pytest.mark.parametrize("angle", [-0.25, 0.0, 0.25])
 def test_two_winding_tap_and_phase_are_translated(angle):
     source = _build_source_system()
