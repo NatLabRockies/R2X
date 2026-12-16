@@ -260,6 +260,10 @@ def test_plexos_line_power_fields_are_normalized(category, target_type, units):
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
     translated = result.get_component(target_type, "LINE1")
     assert translated.available is bool(units)
+    assert translated.g is not None
+    assert translated.g.from_to == 0.0
+    assert translated.g.to_from == 0.0
+    assert translated.r == pytest.approx(0.01)
     assert translated.rating == pytest.approx(1.0)
     assert translated.active_power_flow == pytest.approx(0.25)
     if category == "monitored-line":

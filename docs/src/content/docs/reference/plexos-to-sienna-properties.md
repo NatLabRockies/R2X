@@ -140,6 +140,11 @@ the device and bus. This applies to the values resolved by the PLEXOS parser for
 the selected model and scenarios; it does not validate every possible scenario
 or time-varying Units profile.
 
+PLEXOS line resistance is series resistance, not shunt conductance. Because the
+PLEXOS line model does not provide per-end shunt conductance, translated lines
+use zero for both ends and translation warns once. Nonzero source shunts cannot
+be reconstructed from the XML.
+
 Energy-type reservoirs use PLEXOS `Initial Volume / Max Volume` as their
 initial-level fraction, while storage limits are converted from GWh to MWh.
 Zero initial and maximum volume maps to zero; an initial volume greater than

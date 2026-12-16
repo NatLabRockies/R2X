@@ -409,13 +409,12 @@ def get_line_arc(component: PLEXOSLine | PLEXOSTransformer, context: PluginConte
 
 @getter
 def get_line_conductance(component: PLEXOSLine, context: PluginContext) -> Result[FromTo_ToFrom, Any]:
-    """Get the conductance of a line as a FromTo_ToFrom namedtuple (g = 1/r)."""
-    r = None
-    if hasattr(component, "resistance") and component.resistance:
-        r = _first_numeric(component.resistance)
-    if r and r != 0.0:
-        g = 1.0 / r
-        return Ok(FromTo_ToFrom(from_to=g, to_from=g))
+    """Use zero shunt conductance when PLEXOS does not provide it."""
+    if not context.metadata.get("line_shunt_conductance_warning"):
+        _voltage_logger.warning(
+            "PLEXOS line shunt conductance is unavailable; using zero for translated lines"
+        )
+        context.metadata["line_shunt_conductance_warning"] = True
     return Ok(FromTo_ToFrom(from_to=0.0, to_from=0.0))
 
 

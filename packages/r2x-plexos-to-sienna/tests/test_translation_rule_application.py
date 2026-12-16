@@ -400,8 +400,9 @@ def test_plexos_transformer_tap_rule_uses_current_fields(tmp_path, target_type: 
     ],
 )
 @pytest.mark.parametrize("units", [0, 1])
+@pytest.mark.parametrize("angle", [-30.0, 0.0, 30.0])
 def test_plexos_transformers_translate_to_sienna_models(
-    tmp_path, category: str, target_name: str, units: int
+    tmp_path, category: str, target_name: str, units: int, angle: float
 ) -> None:
     from plexosdb import CollectionEnum
     from r2x_plexos.models import PLEXOSMembership, PLEXOSNode, PLEXOSTransformer
@@ -417,8 +418,8 @@ def test_plexos_transformers_translate_to_sienna_models(
         rating=100.0,
         reactance=0.1,
         resistance=0.01,
-        ac_tap_ratio=1.0,
-        ac_fixed_shift_angle=30.0,
+        ac_tap_ratio=1.07,
+        ac_fixed_shift_angle=angle,
         ac_line_charging_susceptance=0.02,
         units=units,
     )
@@ -451,8 +452,10 @@ def test_plexos_transformers_translate_to_sienna_models(
     assert translated.primary_shunt.imag == 0.02
     assert translated.base_power == 100.0
     assert translated.rating == pytest.approx(1.0)
+    if target_name in ("TapTransformer", "PhaseShiftingTransformer"):
+        assert translated.tap == pytest.approx(1.07)
     if target_name == "PhaseShiftingTransformer":
-        expected_angle = math.radians(30.0)
+        expected_angle = math.radians(angle)
         assert getattr(translated, chr(0x03B1)) == pytest.approx(expected_angle)
         assert translated.phase_angle_limits.min == pytest.approx(expected_angle)
         assert translated.phase_angle_limits.max == pytest.approx(expected_angle)

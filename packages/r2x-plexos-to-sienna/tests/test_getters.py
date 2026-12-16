@@ -200,15 +200,15 @@ def test_get_node_area_and_zone_membership():
     assert result.value == dummy_zone
 
 
-def test_get_line_conductance_and_susceptance():
-    # Conductance with resistance
-    line = cast(PLEXOSLine, types.SimpleNamespace(resistance=2.0))
-    result = cast(Result[Any, Any], get_line_conductance(line, None))
-    assert result.value.from_to == 0.5
-    # Conductance with no resistance
-    line = cast(PLEXOSLine, types.SimpleNamespace(resistance=0.0))
-    result = cast(Result[Any, Any], get_line_conductance(line, None))
-    assert result.value.from_to == 0.0
+def test_get_line_conductance_and_susceptance(caplog):
+    context = PluginContext(config=PluginConfig())
+    with caplog.at_level("WARNING", logger="r2x_plexos_to_sienna.getters"):
+        for resistance in (2.0, 0.0):
+            line = PLEXOSLine(name="LINE", resistance=resistance)
+            result = get_line_conductance(line, context).unwrap()
+            assert result.from_to == 0.0
+            assert result.to_from == 0.0
+    assert sum("shunt conductance" in record.message for record in caplog.records) == 1
     # Susceptance with value
     line = cast(PLEXOSLine, types.SimpleNamespace(susceptance=3.0))
     result = cast(Result[Any, Any], get_line_susceptance(line, None))

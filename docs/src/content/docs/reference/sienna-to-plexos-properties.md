@@ -85,6 +85,16 @@ node are exported with `Units = 0`, with a warning naming the device and node.
 Otherwise, battery Units also reflects its Sienna availability.
 Generator Units is not changed based on the connected node.
 
+For two-winding tap and phase-shifting transformers, the tap ratio is written
+to `AC Tap Ratio`; the phase angle is converted from radians to degrees for
+`AC Fixed Shift Angle`. Tap ratios must be finite and positive, and phase
+angles must be finite and representable in degrees. This numeric mapping
+reverses the import mapping; electrical equivalence in PLEXOS has not been
+independently validated.
+
+PLEXOS line export does not preserve Sienna's per-end shunt conductance.
+Translation warns when a line has nonzero shunt conductance.
+
 Three-winding resistance and reactance are converted from each winding's Sienna
 device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
 option to the same value as the PLEXOS transmission MVA Base in the exporter

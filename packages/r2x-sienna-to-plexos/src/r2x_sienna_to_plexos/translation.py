@@ -19,7 +19,15 @@ from r2x_plexos.models import (
     PLEXOSNode,
     PLEXOSTransformer,
 )
-from r2x_sienna.models import PhaseShiftingTransformer3W, Transformer3W
+from r2x_sienna.models import (
+    Line,
+    MonitoredLine,
+    PhaseShiftingTransformer,
+    PhaseShiftingTransformer3W,
+    TapTransformer,
+    Transformer3W,
+)
+from r2x_sienna.units import get_magnitude
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
 from r2x_core.rules import AllOfFilter, GetterFilter
@@ -48,6 +56,28 @@ from .getters_utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_two_winding_taps(system: System) -> None:
+    for transformer in system.get_components(TapTransformer, PhaseShiftingTransformer):
+        if not math.isfinite(transformer.tap) or transformer.tap <= 0:
+            raise ValueError(f"Transformer {transformer.name!r} has invalid tap={transformer.tap!r}")
+        if isinstance(transformer, PhaseShiftingTransformer) and not math.isfinite(
+            math.degrees(transformer.α)
+        ):
+            raise ValueError(f"Transformer {transformer.name!r} has invalid phase angle={transformer.α!r}")
+
+
+def _warn_unexported_line_shunt_conductance(system: System) -> None:
+    count = sum(
+        line.g is not None and any(get_magnitude(value) != 0 for value in (line.g.from_to, line.g.to_from))
+        for line in system.get_components(Line, MonitoredLine)
+    )
+    if count:
+        logger.warning(
+            "Cannot export shunt conductance for %s line(s); these values will not survive a PLEXOS round-trip",
+            count,
+        )
 
 
 def _disable_devices_on_offline_nodes(system: System) -> None:
@@ -119,7 +149,9 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
         The translated PLEXOS system.
     """
     context = PluginContext(source_system=system, config=config)
+    _validate_two_winding_taps(system)
     _validate_three_winding_transformers(system, context)
+    _warn_unexported_line_shunt_conductance(system)
     rules_path = files("r2x_sienna_to_plexos.config") / "rules.json"
     rules = Rule.from_records(json.loads(rules_path.read_text()))
     generator_types = {component_type.__name__ for component_type in SOURCE_GENERATOR_TYPES} - {"Source"}

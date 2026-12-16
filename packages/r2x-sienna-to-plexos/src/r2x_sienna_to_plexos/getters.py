@@ -1620,6 +1620,16 @@ def get_vsc_line_resistance(
 
 
 @getter
+def get_phase_shift_degrees(
+    component: PhaseShiftingTransformer, context: PluginContext
+) -> Result[float, ValueError]:
+    angle = math.degrees(component.α)
+    if not math.isfinite(angle):
+        return Err(ValueError(f"Invalid phase angle for transformer {component.name!r}: {component.α!r}"))
+    return Ok(angle)
+
+
+@getter
 def get_transformer_susceptance(
     source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext
 ) -> Result[float, ValueError]:

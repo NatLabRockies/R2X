@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import math
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
@@ -29,9 +32,12 @@ from r2x_sienna.models import (
     Area,
     EnergyReservoirStorage,
     Line,
+    MonitoredLine,
+    PhaseShiftingTransformer,
     PhaseShiftingTransformer3W,
     RenewableDispatch,
     Source,
+    TapTransformer,
     ThermalStandard,
     Transformer2W,
     Transformer3W,
@@ -169,6 +175,73 @@ def test_sienna_to_plexos_returns_system():
 
     assert isinstance(result, System)
     assert result.name == "PLEXOS"
+
+
+@pytest.mark.parametrize("angle", [-0.25, 0.0, 0.25])
+def test_two_winding_tap_and_phase_are_translated(angle):
+    source = _build_source_system()
+    arc = source.get_component(Line, "Line-1-2").arc
+    source.add_component(TapTransformer.example().model_copy(update={"name": "TAP", "arc": arc, "tap": 1.07}))
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={"name": "PHASE", "arc": arc, "tap": 0.92, chr(0x03B1): angle}
+        )
+    )
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert result.get_component(PLEXOSTransformer, "TAP").ac_tap_ratio == pytest.approx(1.07)
+    phase = result.get_component(PLEXOSTransformer, "PHASE")
+    assert phase.ac_tap_ratio == pytest.approx(0.92)
+    assert phase.ac_fixed_shift_angle == pytest.approx(math.degrees(angle))
+
+
+@pytest.mark.parametrize("transformer_type", [TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize("tap", [0.0, float("nan"), float("inf")])
+def test_invalid_two_winding_tap_fails_before_translation(transformer_type, tap):
+    source = _build_source_system()
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, "tap": tap}
+        )
+    )
+    with pytest.raises(ValueError, match=r"INVALID.*tap"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("angle", [float("nan"), float("inf"), 1e308])
+def test_invalid_phase_angle_fails_before_translation(angle):
+    source = _build_source_system()
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, chr(0x03B1): angle}
+        )
+    )
+    with pytest.raises(ValueError, match=r"INVALID.*(phase|angle)"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("line_type", [Line, MonitoredLine])
+def test_warns_when_nonzero_line_shunt_conductance_cannot_be_exported(line_type, caplog):
+    source = _build_source_system()
+    line = line_type.example().model_copy(
+        update={
+            "name": "SHUNT",
+            "arc": source.get_component(Line, "Line-1-2").arc,
+            "g": FromTo_ToFrom(from_to=0.0, to_from=0.005),
+        }
+    )
+    source.add_component(line)
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert "shunt conductance" in caplog.text
+    assert "1" in caplog.text
+
+
+def test_zero_line_shunt_conductance_does_not_warn(caplog):
+    source = _build_source_system()
+    source.get_component(Line, "Line-1-2").g = FromTo_ToFrom(from_to=0.0, to_from=0.0)
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert "shunt conductance" not in caplog.text
 
 
 @pytest.mark.parametrize("offline_bus", ["Bus-1", "Bus-2"])
@@ -572,6 +645,79 @@ def test_sienna_to_plexos_writes_bus_voltage_to_xml(tmp_path):
         and data.findtext("p:property_id", namespaces=ns) in property_names
     }
     assert properties == {"Voltage": 15.75, "AC Voltage Magnitude": 1.0234}
+
+
+def test_sienna_to_plexos_writes_transformer_tap_and_phase_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    arc = source.get_component(Line, "Line-1-2").arc
+    source.add_component(TapTransformer.example().model_copy(update={"name": "TAP", "arc": arc, "tap": 1.07}))
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={"name": "PHASE", "arc": arc, "tap": 0.92, chr(0x03B1): -0.25}
+        )
+    )
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        member.findtext("p:membership_id", namespaces=ns): objects.get(
+            member.findtext("p:child_object_id", namespaces=ns)
+        )
+        for member in root.findall("p:t_membership", ns)
+    }
+    names = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:name", namespaces=ns) in {"AC Tap Ratio", "AC Fixed Shift Angle"}
+    }
+    properties = {
+        (memberships[data.findtext("p:membership_id", namespaces=ns)], names[prop_id]): float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if (prop_id := data.findtext("p:property_id", namespaces=ns)) in names
+        and data.findtext("p:membership_id", namespaces=ns) in memberships
+        and memberships[data.findtext("p:membership_id", namespaces=ns)] in {"TAP", "PHASE"}
+    }
+    assert properties[("TAP", "AC Tap Ratio")] == pytest.approx(1.07)
+    assert properties[("PHASE", "AC Tap Ratio")] == pytest.approx(0.92)
+    assert properties[("PHASE", "AC Fixed Shift Angle")] == pytest.approx(math.degrees(-0.25))
+
+    reverse_script = """
+import sys
+from pathlib import Path
+from r2x_core import DataFile, DataStore, PluginContext
+from r2x_plexos import PLEXOSConfig, PLEXOSParser
+from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
+from r2x_plexos_to_sienna.translation import plexos_to_sienna
+from r2x_sienna.models import TapTransformer, PhaseShiftingTransformer
+
+folder = Path(sys.argv[1])
+store = DataStore(path=folder)
+store.add_data([DataFile(name="xml_file", fpath=next(folder.glob("*.xml")))])
+config = PLEXOSConfig(model_name="model_2030", horizon_year=2030,
+                      models=("r2x_plexos.models", "r2x_sienna.models"))
+parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).run().system
+result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
+tap = result.get_component(TapTransformer, "TAP")
+phase = result.get_component(PhaseShiftingTransformer, "PHASE")
+assert abs(tap.tap - 1.07) < 1e-12
+assert abs(phase.tap - 0.92) < 1e-12
+assert abs(getattr(phase, chr(0x03B1)) - (-0.25)) < 1e-12
+"""
+    subprocess.run([sys.executable, "-c", reverse_script, str(tmp_path)], check=True, capture_output=True)
 
 
 def test_sienna_to_plexos_translates_thermal_generator():
