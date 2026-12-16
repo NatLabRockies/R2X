@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 from collections.abc import Mapping
 from typing import Any
@@ -78,6 +79,8 @@ from .utils import (
 from .utils import (
     get_plexos_node_number as _get_plexos_node_number,
 )
+
+_voltage_logger = logging.getLogger(__name__)
 
 
 @getter
@@ -312,7 +315,7 @@ def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[fl
     """Get the node's base voltage in kV, or leave it unset if unavailable."""
     voltage = component.voltage
     if not math.isfinite(voltage) or voltage <= 0:
-        logger.warning("Node '{}' has no valid base voltage in kV; leaving it unset", component.name)
+        _voltage_logger.warning("Node '%s' has no valid base voltage in kV; leaving it unset", component.name)
         return Ok(None)
     return Ok(float(voltage))
 
@@ -322,8 +325,8 @@ def get_node_voltage_magnitude(component: PLEXOSNode, context: PluginContext) ->
     """Get the per-unit node voltage magnitude when finite and nonnegative."""
     magnitude = component.ac_voltage_magnitude
     if not math.isfinite(magnitude) or magnitude < 0:
-        logger.warning(
-            "Node '{}' has invalid voltage magnitude {}; leaving it unset", component.name, magnitude
+        _voltage_logger.warning(
+            "Node '%s' has invalid voltage magnitude %s; leaving it unset", component.name, magnitude
         )
         return Ok(None)
     return Ok(float(magnitude))

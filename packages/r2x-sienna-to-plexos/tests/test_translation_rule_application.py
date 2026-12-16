@@ -90,6 +90,58 @@ def test_three_winding_impedances_use_plexos_base(
         assert target.reactance == pytest.approx(reactance)
 
 
+@pytest.mark.parametrize("source_type", ["Transformer3W", "PhaseShiftingTransformer3W"])
+@pytest.mark.parametrize("target_base", [100.0, 200.0])
+def test_three_winding_impedances_preserve_terminal_pairs(tmp_path, source_type, target_base):
+    import r2x_sienna.models as sienna_models
+    from r2x_plexos.models import PLEXOSTransformer
+
+    context, rules = make_context_and_rules(tmp_path)
+    context.config = SiennaToPlexosConfig(plexos_mva_base=target_base)
+    component_type = getattr(sienna_models, source_type)
+    transformer = component_type.example().model_copy(
+        update={
+            "name": "three-winding",
+            "base_power_12": 150.0,
+            "base_power_23": 250.0,
+            "base_power_13": 94.0,
+            "r_12": 0.045,
+            "r_23": 0.125,
+            "r_13": 0.0376,
+            "x_12": 0.45,
+            "x_23": 1.25,
+            "x_13": 0.376,
+            "r_primary": 0.015,
+            "r_secondary": 0.05,
+            "r_tertiary": 0.0282,
+            "x_primary": 0.15,
+            "x_secondary": 0.5,
+            "x_tertiary": 0.282,
+        }
+    )
+    context.source_system = System(name="source", system_base=100.0, auto_add_composed_components=True)
+    context.source_system.add_component(transformer)
+    context.target_system = System(name="target", auto_add_composed_components=True)
+    context.rules = tuple(rule for rule in rules if rule.source_type == source_type)
+
+    result = apply_rules_to_context(context)
+
+    assert result.failed_rules == 0
+    windings = {
+        winding: context.target_system.get_component(PLEXOSTransformer, f"three-winding_{winding}")
+        for winding in ("primary", "secondary", "tertiary")
+    }
+    for first, second, pair, base in (
+        ("primary", "secondary", "12", 150.0),
+        ("secondary", "tertiary", "23", 250.0),
+        ("primary", "tertiary", "13", 94.0),
+    ):
+        for source_field, target_field in (("r", "resistance"), ("x", "reactance")):
+            exported = getattr(windings[first], target_field) + getattr(windings[second], target_field)
+            measured = getattr(transformer, f"{source_field}_{pair}") * target_base / base
+            assert exported == pytest.approx(measured)
+
+
 def test_three_winding_impedance_rejects_invalid_winding_base(tmp_path):
     from r2x_sienna.models import Transformer3W
 

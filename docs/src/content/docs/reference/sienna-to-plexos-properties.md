@@ -77,8 +77,13 @@ for nodes, lines, and transformers after rule application.
 Three-winding resistance and reactance are converted from each winding's Sienna
 device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
 option to the same value as the PLEXOS transmission MVA Base in the exporter
-simulation configuration. The conversion retains Sienna's winding voltage-base
-convention; it does not change transformer voltage or tap settings.
+simulation configuration. AC line impedances are copied unchanged, so rebase
+them before export if they are not already on that base.
+The conversion retains Sienna's winding voltage-base convention; it does not
+change transformer voltage or tap settings.
+For PowerSystems.jl RAW parsing, the stored star legs have already been derived
+from the pair impedances on a common base, then expressed on their respective
+device bases. Converting those legs to the PLEXOS base preserves their pairwise sums.
 Before translation, all three winding bases must be finite and positive and
 all winding impedances must be finite. Otherwise translation raises an error
 identifying the transformer and invalid field instead of returning partial windings.
