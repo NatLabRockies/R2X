@@ -204,6 +204,68 @@ def test_sienna_to_plexos_rejects_nonfinite_three_winding_impedance(transformer_
     assert "nan" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
+def test_sienna_to_plexos_rejects_converted_impedance_overflow(
+    transformer_type, impedance_field, monkeypatch
+):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={
+            "name": "overflow-transformer",
+            "base_power_12": 1.0,
+            "base_power_23": 1.0,
+            "base_power_13": 1.0,
+            impedance_field: 1e308,
+        }
+    )
+    source.add_component(transformer)
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance overflow validation"),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "overflow-transformer" in str(exc_info.value)
+    assert impedance_field in str(exc_info.value)
+    assert "1e+308" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+def test_sienna_to_plexos_translates_large_finite_three_winding_impedance(transformer_type):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        transformer_type.example().model_copy(update={"name": "large-transformer", "r_primary": 1e307})
+    )
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    primary = result.get_component(PLEXOSTransformer, "large-transformer_primary")
+
+    assert primary.resistance == pytest.approx(1e307)
+
+
+def test_sienna_to_plexos_rejects_converted_impedance_underflow(monkeypatch):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={"name": "underflow-transformer", "base_power_12": 1e300, "r_primary": 1e-300}
+        )
+    )
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance underflow validation"),
+    )
+
+    with pytest.raises(ValueError, match=r"underflow-transformer.*r_primary"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
 def test_three_winding_validation_precedes_rule_application(monkeypatch):
     source = System(name="source", auto_add_composed_components=True)
     source.add_component(

@@ -6,6 +6,7 @@ from importlib.resources import files
 
 import pytest
 from r2x_sienna_to_plexos import translation as translation_module
+from r2x_sienna_to_plexos.getters import _convert_3w_impedance
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 from sienna_to_plexos_test_utils import make_store
 
@@ -19,6 +20,39 @@ def make_context_and_rules(tmp_path):
     store = make_store(tmp_path, config)
     context = PluginContext(config=config, store=store)
     return context, rules
+
+
+@pytest.mark.parametrize(
+    ("value", "winding_base", "target_base", "expected"),
+    [
+        (1e307, 100.0, 100.0, 1e307),
+        (-1e307, 100.0, 100.0, -1e307),
+        (1e-300, 1e-300, 1e-300, 1e-300),
+        (1e-300, 1e-300, 1e300, 1e300),
+        (5e-324, 100.0, 100.0, 5e-324),
+        (0.0, 5e-324, 1e308, 0.0),
+    ],
+)
+def test_three_winding_impedance_conversion_avoids_intermediate_overflow(
+    value, winding_base, target_base, expected
+):
+    context = PluginContext(config=SiennaToPlexosConfig(plexos_mva_base=target_base))
+
+    result = _convert_3w_impedance(value, winding_base, context)
+
+    assert result.unwrap() == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    ("value", "winding_base", "target_base"),
+    [(1e308, 1.0, 100.0), (1e-300, 1e300, 1.0)],
+)
+def test_three_winding_impedance_conversion_rejects_unrepresentable_results(value, winding_base, target_base):
+    context = PluginContext(config=SiennaToPlexosConfig(plexos_mva_base=target_base))
+
+    result = _convert_3w_impedance(value, winding_base, context)
+
+    assert result.is_err()
 
 
 @pytest.mark.parametrize("source_type", ["Transformer3W", "PhaseShiftingTransformer3W"])

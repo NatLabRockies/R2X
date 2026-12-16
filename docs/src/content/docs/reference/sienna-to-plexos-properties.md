@@ -87,6 +87,7 @@ device bases. Converting those legs to the PLEXOS base preserves their pairwise 
 Before translation, all three winding bases must be finite and positive and
 all winding impedances must be finite. Otherwise translation raises an error
 identifying the transformer and invalid field instead of returning partial windings.
+Conversions that overflow or underflow to zero also fail before translation.
 
 ## Generator Properties
 

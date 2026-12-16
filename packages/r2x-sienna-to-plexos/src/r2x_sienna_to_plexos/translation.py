@@ -15,7 +15,7 @@ from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose
 from r2x_core.rules import AllOfFilter, GetterFilter
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 
-from .getters import should_translate_generator
+from .getters import _convert_3w_impedance, should_translate_generator
 from .getters_mappings import SOURCE_GENERATOR_TYPES
 from .getters_utils import (
     ensure_battery_node_memberships,
@@ -38,7 +38,7 @@ from .getters_utils import (
 )
 
 
-def _validate_three_winding_transformers(system: System) -> None:
+def _validate_three_winding_transformers(system: System, context: PluginContext) -> None:
     for transformer in system.get_components(Transformer3W, PhaseShiftingTransformer3W):
         bases = (
             ("base_power_12", transformer.base_power_12),
@@ -53,18 +53,19 @@ def _validate_three_winding_transformers(system: System) -> None:
                 )
 
         impedances = (
-            ("r_primary", transformer.r_primary),
-            ("x_primary", transformer.x_primary),
-            ("r_secondary", transformer.r_secondary),
-            ("x_secondary", transformer.x_secondary),
-            ("r_tertiary", transformer.r_tertiary),
-            ("x_tertiary", transformer.x_tertiary),
+            ("r_primary", transformer.r_primary, transformer.base_power_12),
+            ("x_primary", transformer.x_primary, transformer.base_power_12),
+            ("r_secondary", transformer.r_secondary, transformer.base_power_23),
+            ("x_secondary", transformer.x_secondary, transformer.base_power_23),
+            ("r_tertiary", transformer.r_tertiary, transformer.base_power_13),
+            ("x_tertiary", transformer.x_tertiary, transformer.base_power_13),
         )
-        for field, value in impedances:
-            if not math.isfinite(value):
+        for field, value, base in impedances:
+            result = _convert_3w_impedance(value, base, context)
+            if result.is_err():
                 raise ValueError(
-                    f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}; "
-                    "the impedance must be finite"
+                    f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}: "
+                    f"{result.err()}"
                 )
 
 
@@ -79,8 +80,8 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     Returns:
         The translated PLEXOS system.
     """
-    _validate_three_winding_transformers(system)
     context = PluginContext(source_system=system, config=config)
+    _validate_three_winding_transformers(system, context)
     rules_path = files("r2x_sienna_to_plexos.config") / "rules.json"
     rules = Rule.from_records(json.loads(rules_path.read_text()))
     generator_types = {component_type.__name__ for component_type in SOURCE_GENERATOR_TYPES} - {"Source"}

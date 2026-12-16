@@ -1636,7 +1636,25 @@ def _convert_3w_impedance(
         return Err(ValueError(f"Invalid PLEXOS transmission MVA base: {target_base}"))
     if not math.isfinite(value):
         return Err(ValueError(f"Invalid three-winding transformer impedance: {value}"))
-    return Ok(value * target_base / winding_base)
+    if target_base == winding_base:
+        return Ok(value)
+
+    value_fraction, value_exponent = math.frexp(value)
+    target_fraction, target_exponent = math.frexp(target_base)
+    winding_fraction, winding_exponent = math.frexp(winding_base)
+    fraction = value_fraction * target_fraction / winding_fraction
+    exponent = value_exponent + target_exponent - winding_exponent
+    error = ValueError(
+        f"Three-winding transformer impedance {value!r} cannot be represented "
+        f"on {target_base!r} MVA base (winding base {winding_base!r} MVA)"
+    )
+    try:
+        converted = math.ldexp(fraction, exponent)
+    except OverflowError:
+        return Err(error)
+    if not math.isfinite(converted) or (value != 0 and converted == 0):
+        return Err(error)
+    return Ok(converted)
 
 
 @getter
