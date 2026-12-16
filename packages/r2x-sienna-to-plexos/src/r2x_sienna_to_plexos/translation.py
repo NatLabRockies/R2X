@@ -40,27 +40,28 @@ from .getters_utils import (
 
 def _validate_three_winding_transformers(system: System, context: PluginContext) -> None:
     for transformer in system.get_components(Transformer3W, PhaseShiftingTransformer3W):
-        bases = (
-            ("base_power_12", transformer.base_power_12),
-            ("base_power_23", transformer.base_power_23),
-            ("base_power_13", transformer.base_power_13),
-        )
-        for field, value in bases:
-            if not math.isfinite(value) or value <= 0:
+        for field in ("base_power_12", "base_power_23", "base_power_13"):
+            value = getattr(transformer, field, None)
+            if value is None or not math.isfinite(value) or value <= 0:
                 raise ValueError(
                     f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}; "
                     "the winding base must be finite and positive"
                 )
 
-        impedances = (
-            ("r_primary", transformer.r_primary, transformer.base_power_12),
-            ("x_primary", transformer.x_primary, transformer.base_power_12),
-            ("r_secondary", transformer.r_secondary, transformer.base_power_23),
-            ("x_secondary", transformer.x_secondary, transformer.base_power_23),
-            ("r_tertiary", transformer.r_tertiary, transformer.base_power_13),
-            ("x_tertiary", transformer.x_tertiary, transformer.base_power_13),
-        )
-        for field, value, base in impedances:
+        for field, base in (
+            ("r_primary", transformer.base_power_12),
+            ("x_primary", transformer.base_power_12),
+            ("r_secondary", transformer.base_power_23),
+            ("x_secondary", transformer.base_power_23),
+            ("r_tertiary", transformer.base_power_13),
+            ("x_tertiary", transformer.base_power_13),
+        ):
+            value = getattr(transformer, field, None)
+            if value is None or not math.isfinite(value):
+                raise ValueError(
+                    f"Three-winding transformer {transformer.name!r} has invalid {field}={value!r}; "
+                    "the impedance must be finite"
+                )
             result = _convert_3w_impedance(value, base, context)
             if result.is_err():
                 raise ValueError(

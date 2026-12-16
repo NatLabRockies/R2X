@@ -208,6 +208,34 @@ def test_sienna_to_plexos_rejects_nonfinite_three_winding_impedance(transformer_
 @pytest.mark.parametrize(
     "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
 )
+@pytest.mark.parametrize("missing", [False, True])
+def test_sienna_to_plexos_rejects_missing_three_winding_impedance(
+    transformer_type, impedance_field, missing, monkeypatch
+):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", impedance_field: None}
+    )
+    source.add_component(transformer)
+    if missing:
+        delattr(transformer, impedance_field)
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance validation"),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "invalid-transformer" in str(exc_info.value)
+    assert f"{impedance_field}=None" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
 def test_sienna_to_plexos_rejects_converted_impedance_overflow(
     transformer_type, impedance_field, monkeypatch
 ):
