@@ -1301,6 +1301,7 @@ def test_ensure_reserve_time_series_scales_sequence_data(context, monkeypatch):
     source_ts = types.SimpleNamespace(name="requirement", data=[1.0, 0.5], features={"scenario": "base"})
 
     context.source_system.base_power = "not-a-number"
+    monkeypatch.setattr(getters_utils, "_reserve_profile_multiplier", lambda *_args: 1.0)
     monkeypatch.setattr(context.source_system.time_series, "has_time_series", lambda _component: True)
     monkeypatch.setattr(
         context.source_system.time_series,
@@ -1345,6 +1346,7 @@ def test_ensure_reserve_time_series_replaces_unscaled_target_series(context, mon
     metadata = types.SimpleNamespace(name="requirement", features={})
     source_ts = types.SimpleNamespace(name="requirement", data=[1.0], features={})
 
+    monkeypatch.setattr(getters_utils, "_reserve_profile_multiplier", lambda *_args: 1.0)
     monkeypatch.setattr(context.source_system.time_series, "has_time_series", lambda _component: True)
     monkeypatch.setattr(
         context.source_system.time_series,
@@ -1399,6 +1401,7 @@ def test_ensure_reserve_time_series_collapses_requirement_variants_to_min_provis
         types.SimpleNamespace(name="Requirement", features={"scenario": "base"}),
         types.SimpleNamespace(name="min-provision", features={"scenario": "base"}),
     ]
+    monkeypatch.setattr(getters_utils, "_reserve_profile_multiplier", lambda *_args: 1.0)
 
     def _list_time_series(_component, name=None, **_kwargs):
         if name == "Requirement":
@@ -1429,6 +1432,43 @@ def test_ensure_reserve_time_series_collapses_requirement_variants_to_min_provis
     assert ts.name == "min_provision"
     assert ts.data == [100.0]
     assert features == {"scenario": "base"}
+
+
+def test_ensure_reserve_time_series_replaces_matching_normalized_series(context):
+    from infrasys import SingleTimeSeries
+    from infrasys.normalization import NormalizationByValue
+    from r2x_sienna.exporter import set_time_series_scaling_factor_multiplier
+
+    source_reserve = VariableReserve(
+        name="RES_NORMALIZED", reserve_type=ReserveType.SPINNING, direction="UP", requirement=0.01
+    )
+    target_reserve = PLEXOSReserve(name="RES_NORMALIZED")
+    context.source_system.base_power = 100.0
+    context.source_system.add_component(source_reserve)
+    context.target_system.add_component(target_reserve)
+    for system, reserve, name in (
+        (context.source_system, source_reserve, "requirement"),
+        (context.target_system, target_reserve, "min_provision"),
+    ):
+        system.add_time_series(
+            SingleTimeSeries.from_array(
+                data=[10.0, 20.0],
+                name=name,
+                initial_timestamp=datetime(2023, 1, 1),
+                resolution=timedelta(hours=1),
+                normalization=NormalizationByValue(value=20.0),
+            ),
+            reserve,
+        )
+    set_time_series_scaling_factor_multiplier(
+        context.source_system, source_reserve, "requirement", "get_requirement"
+    )
+
+    getters_utils.ensure_reserve_time_series(context)
+
+    result = context.target_system.get_time_series(target_reserve, name="min_provision")
+    assert result.data_array == pytest.approx([0.5, 1.0])
+    assert result.normalization is None
 
 
 def test_attach_hydro_reservoir_inflow_to_generator_budget_adds_gwh_hydro_budget(context, monkeypatch):

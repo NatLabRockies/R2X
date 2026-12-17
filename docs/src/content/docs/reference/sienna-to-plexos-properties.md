@@ -148,3 +148,10 @@ continues to use the Sienna rating.
 Time-series and membership helpers are part of the property translation
 workflow. They attach generator profiles and create the PLEXOS relationships
 that cannot be represented by scalar field maps alone.
+
+Reserve requirement profiles are exported as PLEXOS `Min Provision` in MW.
+When a source profile specifies the PowerSystems `get_requirement` multiplier,
+the translator multiplies the profile by the reserve requirement and system
+MVA base. Profiles without a multiplier are interpreted as system-base
+per-unit values and converted to MW using the system base alone. Unsupported
+scaling functions cause translation to fail rather than exporting incorrect values.

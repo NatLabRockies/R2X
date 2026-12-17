@@ -1017,6 +1017,137 @@ def test_sienna_to_plexos_translates_reserve_requirement_time_series():
     ]
 
 
+@pytest.mark.parametrize("base_power", [100.0, 200.0])
+def test_reserve_requirement_multiplier_round_trip(base_power, tmp_path):
+    import csv
+
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+    from r2x_sienna.exporter import set_time_series_scaling_factor_multiplier
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    source.base_power = base_power
+    reserve = source.get_component(VariableReserve, "SPIN1")
+    reserve.requirement = 0.25
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[0.2, 0.8] * 4380,
+            name="requirement",
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2023, 1, 1),
+        ),
+        reserve,
+    )
+    set_time_series_scaling_factor_multiplier(source, reserve, "requirement", "get_requirement")
+
+    plexos = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    target_reserve = plexos.get_component(PLEXOSReserve, "SPIN1")
+    profile = plexos.get_time_series(target_reserve, name="min_provision")
+    expected_mw = [0.2 * 0.25 * base_power, 0.8 * 0.25 * base_power]
+    assert profile.data_array == pytest.approx(expected_mw * 4380)
+
+    PLEXOSExporter.from_context(
+        PluginContext(system=plexos, config=PLEXOSConfig(horizon_year=2023, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+    csv_path = next(tmp_path.glob("Data/PLEXOSReserve_min_provision_*.csv"))
+    with csv_path.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert [float(row["SPIN1"]) for row in rows] == pytest.approx(expected_mw * 4380)
+
+    reverse_script = """
+import sys
+from pathlib import Path
+import numpy as np
+from r2x_core import DataFile, DataStore, PluginContext
+from r2x_plexos import PLEXOSConfig, PLEXOSParser
+from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
+from r2x_plexos_to_sienna.translation import plexos_to_sienna
+from r2x_sienna.models import VariableReserve
+
+folder = Path(sys.argv[1])
+store = DataStore(path=folder)
+store.add_data([DataFile(name="xml_file", fpath=next(folder.glob("*.xml")))])
+config = PLEXOSConfig(model_name="model_2023", horizon_year=2023,
+                      models=("r2x_plexos.models", "r2x_sienna.models"))
+parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).run().system
+result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
+reserve = result.get_component(VariableReserve, "SPIN1")
+profile = result.get_time_series(reserve, name="requirement")
+actual = profile.data_array * reserve.requirement * result.base_power
+expected = [float(sys.argv[2]), float(sys.argv[3])]
+assert len(actual) >= 2
+np.testing.assert_allclose(actual, np.resize(expected, len(actual)), rtol=1e-10, atol=1e-8)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", reverse_script, str(tmp_path), *map(str, expected_mw)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_reserve_requirement_rejects_unsupported_multiplier():
+    from r2x_sienna.exporter import set_time_series_scaling_factor_multiplier
+
+    source = _build_source_system()
+    reserve = source.get_component(VariableReserve, "SPIN1")
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[0.2, 0.8],
+            name="requirement",
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2023, 1, 1),
+        ),
+        reserve,
+    )
+    set_time_series_scaling_factor_multiplier(source, reserve, "requirement", "require_max")
+
+    with pytest.raises(ValueError, match="require_max"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("requirement", [0.0, 0.25])
+def test_reserve_requirement_uses_multiplier_per_association(requirement):
+    from infrasys.normalization import NormalizationByValue
+    from r2x_sienna.exporter import set_time_series_scaling_factor_multiplier
+
+    source = _build_source_system()
+    source.base_power = 100.0
+    reserve = source.get_component(VariableReserve, "SPIN1")
+    reserve.requirement = requirement
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[10.0, 20.0],
+            name="requirement",
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2023, 1, 1),
+            normalization=NormalizationByValue(value=20.0),
+        ),
+        reserve,
+        scenario="scaled",
+    )
+    set_time_series_scaling_factor_multiplier(source, reserve, "requirement", "get_requirement")
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[0.2, 0.8],
+            name="requirement",
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2023, 1, 1),
+        ),
+        reserve,
+        scenario="unscaled",
+    )
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    target_reserve = result.get_component(PLEXOSReserve, "SPIN1")
+    scaled = result.get_time_series(target_reserve, name="min_provision", scenario="scaled")
+    unscaled = result.get_time_series(target_reserve, name="min_provision", scenario="unscaled")
+    assert scaled.data_array == pytest.approx([0.5 * requirement * 100, requirement * 100])
+    assert scaled.normalization is None
+    assert unscaled.data_array == pytest.approx([20.0, 80.0])
+
+
 def test_sienna_to_plexos_translates_interface():
     source = _build_source_system()
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())

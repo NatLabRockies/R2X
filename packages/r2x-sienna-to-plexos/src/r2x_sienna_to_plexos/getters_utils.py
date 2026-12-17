@@ -1048,6 +1048,40 @@ def _attach_hydro_reservoir_inflow_to_generator_budget(
         _target_system(context).add_time_series(hydro_budget, target_generator, **features)
 
 
+def _reserve_profile_multiplier(source_system: Any, reserve: VariableReserve, metadata: Any) -> float:
+    """Resolve the PowerSystems multiplier stored on a reserve time-series association."""
+    connection = source_system._time_series_mgr._metadata_store._con
+    rows = connection.execute(
+        """
+        SELECT scaling_factor_multiplier FROM time_series_associations
+        WHERE owner_uuid = ? AND metadata_uuid = ?
+        """,
+        (str(reserve.uuid), str(metadata.uuid)),
+    ).fetchall()
+    if len(rows) != 1:
+        raise ValueError(f"Cannot resolve time-series metadata for reserve {reserve.name!r}")
+
+    raw_multiplier = rows[0][0]
+    if raw_multiplier is None:
+        return 1.0
+    try:
+        multiplier = json.loads(raw_multiplier)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid time-series multiplier for reserve {reserve.name!r}") from exc
+    if multiplier is None:
+        return 1.0
+    if multiplier != {"__metadata__": {"module": "PowerSystems", "function": "get_requirement"}}:
+        raise ValueError(f"Unsupported time-series multiplier for reserve {reserve.name!r}: {multiplier!r}")
+
+    try:
+        value = float(get_magnitude(reserve.requirement))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid requirement for reserve {reserve.name!r}") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"Invalid requirement for reserve {reserve.name!r}: {value}")
+    return value
+
+
 def ensure_reserve_time_series(context: PluginContext) -> None:
     """Attach reserve time series from source VariableReserve to translated PLEXOSReserve."""
     import numpy as np
@@ -1099,10 +1133,12 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
 
             # Reserve requirement is represented in p.u. in Sienna; PLEXOS min_provision expects MW.
             if ts_name == "min_provision":
+                multiplier = _reserve_profile_multiplier(_source_system(context), source_reserve, metadata)
                 try:
-                    ts_copy_any.data = ts_copy_any.data * system_base
+                    ts_copy_any.data = ts_copy_any.data * (system_base * multiplier)
                 except TypeError:
-                    ts_copy_any.data = [float(value) * system_base for value in ts_copy_any.data]
+                    ts_copy_any.data = [float(value) * system_base * multiplier for value in ts_copy_any.data]
+                ts_copy_any.normalization = None
 
             seen_key = (reserve.name, ts_name, type(typed_source_ts), _freeze_features(features))
             if seen_key in seen:
@@ -1133,10 +1169,14 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
                 time_series_type=type(typed_source_ts),
                 **features,
             )
-            if len(existing_series) == 1 and np.array_equal(
-                np.asarray(existing_series[0].data),
-                np.asarray(ts_copy_any.data),
-                equal_nan=True,
+            if (
+                len(existing_series) == 1
+                and np.array_equal(
+                    np.asarray(existing_series[0].data),
+                    np.asarray(ts_copy_any.data),
+                    equal_nan=True,
+                )
+                and (ts_name != "min_provision" or getattr(existing_series[0], "normalization", None) is None)
             ):
                 seen.add(seen_key)
                 continue
