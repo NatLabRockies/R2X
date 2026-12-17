@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from infrasys.cost_curves import CostCurve, FuelCurve
 from infrasys.function_data import LinearFunctionData, PiecewiseLinearData, QuadraticFunctionData, XYCoords
+from infrasys.normalization import NormalizationByValue, NormalizationMax
 from infrasys.value_curves import AverageRateCurve, IncrementalCurve, InputOutputCurve
 from loguru import logger
 from plexosdb import CollectionEnum
@@ -1059,12 +1060,6 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
         return tuple(sorted((str(key), repr(value)) for key, value in features.items()))
 
     source_reserves = {r.name: r for r in _source_system(context).get_components(VariableReserve)}
-    base = getattr(getattr(context, "source_system", None), "base_power", None)
-    try:
-        system_base = float(base) if base is not None else 100.0
-    except (TypeError, ValueError):
-        system_base = 100.0
-
     total = 0
     seen: set[tuple[str, str, type[Any], tuple[tuple[str, str], ...]]] = set()
     for reserve in _target_system(context).get_components(PLEXOSReserve):
@@ -1097,12 +1092,16 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
             ts_copy_any = deepcopy(typed_source_ts)
             ts_copy_any.name = ts_name
 
-            # Reserve requirement is represented in p.u. in Sienna; PLEXOS min_provision expects MW.
             if ts_name == "min_provision":
-                try:
-                    ts_copy_any.data = ts_copy_any.data * system_base
-                except TypeError:
-                    ts_copy_any.data = [float(value) * system_base for value in ts_copy_any.data]
+                normalization = getattr(ts_copy_any, "normalization", None)
+                if isinstance(normalization, NormalizationByValue):
+                    ts_copy_any.data = np.asarray(ts_copy_any.data) * normalization.value
+                    ts_copy_any.normalization = None
+                elif isinstance(normalization, NormalizationMax):
+                    if normalization.max_value is None:
+                        raise ValueError(f"Reserve {reserve.name} has no normalization maximum")
+                    ts_copy_any.data = np.asarray(ts_copy_any.data) * normalization.max_value
+                    ts_copy_any.normalization = None
 
             seen_key = (reserve.name, ts_name, type(typed_source_ts), _freeze_features(features))
             if seen_key in seen:

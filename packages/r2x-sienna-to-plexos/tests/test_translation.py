@@ -14,6 +14,7 @@ import r2x_sienna_to_plexos.translation as translation_module
 from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
+from infrasys.normalization import NormalizationByValue, NormalizationMax
 from infrasys.value_curves import IncrementalCurve, InputOutputCurve
 from plexosdb import CollectionEnum
 from r2x_plexos.models import (
@@ -992,16 +993,23 @@ def test_sienna_to_plexos_translates_reserve():
     assert any(r.name == "SPIN1" for r in reserves)
 
 
-def test_sienna_to_plexos_translates_reserve_requirement_time_series():
+@pytest.mark.parametrize("base_power", [100.0, 200.0])
+@pytest.mark.parametrize(
+    "normalization",
+    [None, NormalizationByValue(value=50.0), NormalizationMax()],
+    ids=["unnormalized", "by-value", "by-max"],
+)
+def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power, normalization):
     source = _build_source_system()
-    source.base_power = 100.0
+    source.base_power = base_power
     reserve = next(item for item in source.get_components(VariableReserve) if item.name == "SPIN1")
     source.add_time_series(
         SingleTimeSeries.from_array(
-            data=[0.1, 0.2],
+            data=[41.62985931627029, 39.24239827566818],
             name="requirement",
             resolution=timedelta(hours=1),
             initial_timestamp=datetime(2023, 1, 1),
+            normalization=normalization,
         ),
         reserve,
     )
@@ -1011,7 +1019,8 @@ def test_sienna_to_plexos_translates_reserve_requirement_time_series():
     time_series = result.list_time_series(target_reserve, name="min_provision")
 
     assert len(time_series) == 1
-    assert [float(value) for value in time_series[0].data] == [10.0, 20.0]
+    assert list(time_series[0].data) == pytest.approx([41.62985931627029, 39.24239827566818])
+    assert time_series[0].normalization is None
     assert [meta.name for meta in result.time_series.list_time_series_metadata(target_reserve)] == [
         "min_provision"
     ]
