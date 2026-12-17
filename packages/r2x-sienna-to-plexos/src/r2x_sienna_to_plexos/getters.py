@@ -2366,6 +2366,7 @@ def get_generator_min_stable_level(
     Falls back to min_stable_level_percentage * 100 if zero.
     If fallback value exceeds max_capacity, clamp to 50% of max_capacity.
     If the original min stable level is below 10 MW, use 50% of max_capacity.
+    The final minimum is capped at the translated maximum capacity.
     """
     min_pu = _get_minmax_value(getattr(source_component, "active_power_limits", None), "min")
     min_mw = (float(min_pu) * resolve_base_power(source_component)) if min_pu is not None else 0.0
@@ -2404,6 +2405,15 @@ def get_generator_min_stable_level(
         target_mw = 0.7 * max_capacity_mw
         if not math.isclose(min_mw, target_mw, rel_tol=0.05):
             min_mw = target_mw
+
+    if max_capacity_mw is not None and min_mw > max_capacity_mw:
+        logger.warning(
+            "Generator '{}' minimum stable level {} MW exceeds maximum capacity {} MW; capping it",
+            getattr(source_component, "name", "<unknown>"),
+            min_mw,
+            max_capacity_mw,
+        )
+        min_mw = max_capacity_mw
 
     return Ok(round(min_mw, 2))
 

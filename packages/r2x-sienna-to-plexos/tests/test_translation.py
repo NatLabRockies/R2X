@@ -192,6 +192,7 @@ def test_generator_max_capacity_uses_active_power_limit(tmp_path, maximum):
 
     translated = target.get_component(PLEXOSGenerator, "THERM1")
     assert translated.max_capacity == pytest.approx(maximum * 100.0)
+    assert translated.min_stable_level == pytest.approx(50.0 if maximum else 0.0)
     assert translated.rating == pytest.approx(120.0)
     assert generator.active_power_limits.max == maximum
 
@@ -222,18 +223,39 @@ def test_generator_max_capacity_uses_active_power_limit(tmp_path, maximum):
         )
         for data in root.findall("p:t_data", ns)
         if data.findtext("p:membership_id", namespaces=ns) in membership_ids
-        and properties.get(data.findtext("p:property_id", namespaces=ns)) in {"Max Capacity", "Rating"}
+        and properties.get(data.findtext("p:property_id", namespaces=ns))
+        in {"Max Capacity", "Rating", "Min Stable Level"}
     }
-    if "Max Capacity" not in values:
+    for property_name in ("Max Capacity", "Min Stable Level"):
+        if property_name in values:
+            continue
         defaults = [
             float(prop.findtext("p:default_value", namespaces=ns))
             for prop in root.findall("p:t_property", ns)
-            if prop.findtext("p:name", namespaces=ns) == "Max Capacity"
+            if prop.findtext("p:name", namespaces=ns) == property_name
             and prop.findtext("p:collection_id", namespaces=ns) in collection_ids
         ]
         assert defaults == [0.0]
-        values["Max Capacity"] = defaults[0]
-    assert values == {"Max Capacity": maximum * 100.0, "Rating": 120.0}
+        values[property_name] = defaults[0]
+    assert values == {
+        "Max Capacity": maximum * 100.0,
+        "Rating": 120.0,
+        "Min Stable Level": 50.0 if maximum else 0.0,
+    }
+
+
+@pytest.mark.parametrize(("minimum", "maximum"), [(1.2, 0.8), (0.02, 0.0), (0.01, 0.00004)])
+def test_generator_minimum_does_not_exceed_translated_maximum(minimum, maximum):
+    source = _build_source_system()
+    generator = source.get_component(ThermalStandard, "THERM1")
+    generator.active_power_limits = MinMax(min=minimum, max=maximum)
+
+    translated = sienna_to_plexos(source, config=SiennaToPlexosConfig()).get_component(
+        PLEXOSGenerator, "THERM1"
+    )
+
+    assert translated.max_capacity == pytest.approx(round(maximum * 100.0, 2))
+    assert translated.min_stable_level == pytest.approx(translated.max_capacity)
 
 
 @pytest.mark.parametrize("angle", [-0.25, 0.0, 0.25])
