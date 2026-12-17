@@ -16,7 +16,8 @@ from r2x_plexos.models import (
     PLEXOSReserve,
     PLEXOSStorage,
 )
-from r2x_sienna.models import ACBranch, DCBranch, EnergyReservoirStorage, HydroPumpTurbine, PowerLoad
+from r2x_sienna.models import ACBranch, ACBus, DCBranch, EnergyReservoirStorage, HydroPumpTurbine, PowerLoad
+from r2x_sienna.models.enums import ACBusTypes
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
@@ -55,6 +56,62 @@ def _disable_devices_on_offline_buses(system: System) -> None:
                 ", ".join(repr(name) for name in offline),
             )
             device.available = False
+
+
+def _warn_reference_bus_topology(system: System) -> None:
+    buses = {bus.uuid: bus for bus in system.get_components(ACBus) if bus.available}
+    neighbors = {uuid: [] for uuid in buses}
+    for branch in system.get_components(ACBranch):
+        if not branch.available:
+            continue
+        from_uuid = branch.arc.from_to.uuid
+        to_uuid = branch.arc.to_from.uuid
+        if from_uuid in buses and to_uuid in buses:
+            neighbors[from_uuid].append(to_uuid)
+            neighbors[to_uuid].append(from_uuid)
+
+    visited = set()
+    missing = multiple = 0
+    missing_examples = []
+    multiple_examples = []
+    for uuid, bus in buses.items():
+        if uuid in visited:
+            continue
+        stack = [uuid]
+        visited.add(uuid)
+        references = []
+        while stack:
+            current = stack.pop()
+            if buses[current].bustype == ACBusTypes.REF:
+                references.append(buses[current].name)
+            for neighbor in neighbors[current]:
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    stack.append(neighbor)
+        if not references:
+            missing += 1
+            if len(missing_examples) < 3:
+                missing_examples.append(bus.name)
+        elif len(references) > 1:
+            multiple += 1
+            if len(multiple_examples) < 3:
+                multiple_examples.append(references[:3])
+
+    if missing:
+        logger.warning(
+            "%s in-service AC connected component(s) have no REF bus (examples: %s). "
+            "Regional Reference Node memberships do not identify electrical reference buses; "
+            "set an explicit PLEXOS Is Slack Bus flag for each island.",
+            missing,
+            ", ".join(missing_examples),
+        )
+    if multiple:
+        logger.warning(
+            "%s in-service AC connected component(s) have multiple REF buses (examples: %s); "
+            "verify the intended electrical reference buses.",
+            multiple,
+            multiple_examples,
+        )
 
 
 @expose_plugin
@@ -152,6 +209,7 @@ def plexos_to_sienna(system: System, config: PlexosToSiennaConfig) -> System:
 
     remove_unused_node_loads(context)
     _disable_devices_on_offline_buses(sienna_sys)
+    _warn_reference_bus_topology(sienna_sys)
     attach_constant_load_time_series(context)
     normalize_renewable_max_active_power_time_series(context)
     normalize_reserve_requirement_time_series(context)

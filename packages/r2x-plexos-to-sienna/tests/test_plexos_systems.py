@@ -37,7 +37,7 @@ def test_2node_system_translates_topology_and_generation(plexos_2node_complete):
 
     buses = {bus.name: bus for bus in result.get_components(ACBus)}
     assert set(buses) == {"Node1", "Node2"}
-    assert buses["Node1"].bustype == ACBusTypes.SLACK
+    assert buses["Node1"].bustype == ACBusTypes.REF
     assert buses["Node2"].bustype == ACBusTypes.PQ
     assert {bus.area.name for bus in buses.values()} == {"Area1"}
     assert {get_magnitude(bus.base_voltage) for bus in buses.values()} == {110.0}
@@ -57,7 +57,7 @@ def test_5bus_system_translates_every_device_family(plexos_5bus_complete):
     result = _translate(plexos_5bus_complete)
 
     assert {bus.name for bus in result.get_components(ACBus)} == {f"Bus{i}" for i in range(1, 6)}
-    assert result.get_component(ACBus, "Bus1").bustype == ACBusTypes.SLACK
+    assert result.get_component(ACBus, "Bus1").bustype == ACBusTypes.REF
     lines = {line.name: line for line in result.get_components(Line)}
     assert len(lines) == 7
     assert lines["Line_1_2"].rating * result.base_power == pytest.approx(80.0)

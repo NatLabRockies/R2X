@@ -90,6 +90,14 @@ in kV; missing or invalid values leave it unset with a warning. Bus `magnitude`
 comes from the per-unit `ac_voltage_magnitude`, which defaults to 1; negative
 or non-finite magnitudes are left unset with a warning.
 
+An explicit Node `Is Slack Bus` flag (`-1`, or legacy `1`) maps to Sienna
+`REF`; other nodes map to `PQ`. A regional `Reference Node` membership is
+not treated as an electrical reference. Translation warns if an in-service
+AC island has no `REF` or has multiple `REF` buses, without changing them.
+Older XML exports without explicit slack flags cannot recover the original
+electrical references from regional memberships; regenerate the XML from
+the source system or supply the correct flags.
+
 ## Generator Properties
 
 | Selected Sienna class | Direct fields | Computed properties |

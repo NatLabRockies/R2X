@@ -436,7 +436,22 @@ def test_basic_node_getters(tmp_path) -> None:
     # PLEXOS encodes Yes as -1; 1 is accepted for systems exported by older translators.
     for flag in (-1, 1):
         slack_node = PLEXOSNode(name="SLACK_1", is_slack_bus=flag)
-        assert getters.is_slack_bus(slack_node, context).unwrap() == ACBusTypes.SLACK
+        assert getters.is_slack_bus(slack_node, context).unwrap() == ACBusTypes.REF
+
+
+def test_regional_reference_node_is_not_an_electrical_reference(tmp_path):
+    context = make_context(tmp_path)
+    context.source_system = System(name="source")
+    node = PLEXOSNode(name="NODE", voltage=115.0)
+    region = PLEXOSRegion(name="REGION")
+    context.source_system.add_component(node)
+    context.source_system.add_component(region)
+    membership = PLEXOSMembership(
+        collection=CollectionEnum.ReferenceNode, parent_object=region, child_object=node
+    )
+    context.source_system.add_supplemental_attribute(node, membership)
+
+    assert getters.is_slack_bus(node, context).unwrap() == ACBusTypes.PQ
 
 
 def test_zone_getters(tmp_path) -> None:

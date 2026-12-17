@@ -80,6 +80,14 @@ Bus base voltage is converted to kV without rounding, and bus voltage magnitude
 is exported in per unit. Missing or invalid values trigger warnings and use the
 PLEXOS defaults of 0 kV and 1 pu, respectively.
 
+Sienna `REF` and `SLACK` buses both receive the explicit Node `Is Slack Bus`
+flag. PLEXOS has no separate flag for these Sienna types, so a `SLACK` bus
+is imported back as `REF` and triggers a warning during export. Regional
+`Reference Node` memberships serve a separate purpose and may also be
+assigned to buses that are not electrical references. This mapping preserves
+the reference designation in the XML; it does not establish how a PLEXOS
+solver uses that flag.
+
 Lines, transformer windings and batteries connected to an offline
 node are exported with `Units = 0`, with a warning naming the device and node.
 Otherwise, battery Units also reflects its Sienna availability.

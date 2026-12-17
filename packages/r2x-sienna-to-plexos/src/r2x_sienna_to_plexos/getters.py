@@ -91,7 +91,7 @@ from .getters_mappings import (
 
 FLOW_CLIP_MEMO_TEXT = "Setting fixed value of \u00b199999 to flows greater/less than \u00b1100000"
 RAMPING_THRESHOLD = 0.1  # MW/min
-_voltage_logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 
 
 def _source_system(context: PluginContext) -> Any:
@@ -1274,7 +1274,7 @@ def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[fl
     else:
         value = float(voltage.to("kV").magnitude)
     if value is None or not math.isfinite(value) or value <= 0:
-        _voltage_logger.warning(
+        _logger.warning(
             "Bus '%s' has no valid base voltage in kV; PLEXOS will use its 0 kV default",
             source_component.name,
         )
@@ -1289,7 +1289,7 @@ def get_bus_voltage_magnitude_pu(
     """Get the bus voltage magnitude in per unit."""
     magnitude = source_component.magnitude
     if magnitude is None or not math.isfinite(magnitude) or magnitude < 0:
-        _voltage_logger.warning(
+        _logger.warning(
             "Bus '%s' has missing or invalid voltage magnitude %s; PLEXOS will use its 1 pu default",
             source_component.name,
             magnitude,
@@ -1387,7 +1387,12 @@ def is_slack_bus(source_component: ACBus, context: PluginContext) -> Result[int,
 
     from r2x_sienna.models.enums import ACBusTypes
 
-    value = -1 if source_component.bustype == ACBusTypes.SLACK else 0
+    if source_component.bustype == ACBusTypes.SLACK:
+        _logger.warning(
+            "Bus '%s' has Sienna type SLACK; PLEXOS cannot distinguish it from REF, so it will return as REF",
+            source_component.name,
+        )
+    value = -1 if source_component.bustype in {ACBusTypes.REF, ACBusTypes.SLACK} else 0
     return Ok(value)
 
 

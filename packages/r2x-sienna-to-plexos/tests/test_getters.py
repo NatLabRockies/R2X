@@ -457,9 +457,13 @@ def test_get_availability_true(context):
     assert getters.get_availability(bus, context).unwrap() == 1
 
 
-def test_is_slack_bus_true(context):
-    bus = ACBus(name="N1", base_voltage=115.0, bustype=ACBusTypes.SLACK, number=1)
-    assert getters.is_slack_bus(bus, context).unwrap() == -1
+@pytest.mark.parametrize(
+    ("bustype", "expected"),
+    [(ACBusTypes.REF, -1), (ACBusTypes.SLACK, -1), (ACBusTypes.PQ, 0)],
+)
+def test_is_slack_bus(context, bustype, expected):
+    bus = ACBus(name="N1", base_voltage=115.0, bustype=bustype, number=1)
+    assert getters.is_slack_bus(bus, context).unwrap() == expected
 
 
 def test_get_line_min_flow_max_flow_with_rating(context):

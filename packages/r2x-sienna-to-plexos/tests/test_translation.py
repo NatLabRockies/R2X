@@ -950,6 +950,85 @@ for transformer, r, x in ((simple, 0.01, 0.05), (tap, 0.01, 0.05), (phase, 0.04,
     subprocess.run([sys.executable, "-c", reverse_script, str(tmp_path)], check=True, capture_output=True)
 
 
+def test_reference_buses_round_trip_across_two_islands(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    bus1 = source.get_component(ACBus, "Bus-1")
+    bus2 = source.get_component(ACBus, "Bus-2")
+    bus1.bustype = ACBusTypes.REF
+    other_area = Area(name="A2", category="region")
+    source.add_component(other_area)
+    bus2.area = other_area
+    bus3 = ACBus(name="Bus-3", base_voltage=138.0, bustype=ACBusTypes.REF, number=3, area=bus1.area)
+    bus4 = ACBus(name="Bus-4", base_voltage=138.0, bustype=ACBusTypes.PQ, number=4, area=bus1.area)
+    source.add_component(bus3)
+    source.add_component(bus4)
+    arc = Arc(from_to=bus3, to_from=bus4)
+    source.add_component(arc)
+    source.add_component(
+        Line(
+            name="Line-3-4",
+            rating=100.0,
+            r=0.01,
+            x=0.1,
+            arc=arc,
+            b=FromTo_ToFrom(from_to=0.0, to_from=0.0),
+            active_power_flow=0.0,
+            reactive_power_flow=0.0,
+            angle_limits=MinMax(min=-0.03, max=0.03),
+        )
+    )
+
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    for name in ("Bus-1", "Bus-3"):
+        assert target.get_component(PLEXOSNode, name).is_slack_bus == -1
+    for name in ("Bus-2", "Bus-4"):
+        assert target.get_component(PLEXOSNode, name).is_slack_bus == 0
+    fallback = target.get_component(PLEXOSNode, "Bus-2")
+    assert any(
+        membership.collection == CollectionEnum.ReferenceNode
+        for membership in target.get_supplemental_attributes_with_component(fallback, PLEXOSMembership)
+    )
+
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+    reverse_script = """
+import sys
+from pathlib import Path
+from r2x_core import DataFile, DataStore, PluginContext
+from r2x_plexos import PLEXOSConfig, PLEXOSParser
+from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
+from r2x_plexos_to_sienna.translation import plexos_to_sienna
+from r2x_sienna import SiennaExporter
+from r2x_sienna.models import ACBus
+from r2x_sienna.models.enums import ACBusTypes
+from r2x_sienna.plugin_config import SiennaExporterConfig
+
+folder = Path(sys.argv[1])
+store = DataStore(path=folder)
+store.add_data([DataFile(name="xml_file", fpath=next(folder.glob("*.xml")))])
+config = PLEXOSConfig(model_name="model_2030", horizon_year=2030,
+                      models=("r2x_plexos.models", "r2x_sienna.models"))
+parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).run().system
+result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
+types = {bus.name: bus.bustype for bus in result.get_components(ACBus)}
+assert types == {"Bus-1": ACBusTypes.REF, "Bus-2": ACBusTypes.PQ,
+                 "Bus-3": ACBusTypes.REF, "Bus-4": ACBusTypes.PQ}, types
+output = folder / "roundtrip.json"
+SiennaExporter.from_context(
+    PluginContext(system=result, config=SiennaExporterConfig(output_path=str(output)))
+).on_export().unwrap()
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", reverse_script, str(tmp_path)], capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_sienna_to_plexos_translates_thermal_generator():
     source = _build_source_system()
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())

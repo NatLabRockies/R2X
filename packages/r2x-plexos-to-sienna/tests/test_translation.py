@@ -51,6 +51,7 @@ from r2x_sienna.models import (
     TwoTerminalGenericHVDCLine,
     VariableReserve,
 )
+from r2x_sienna.models.enums import ACBusTypes
 
 from r2x_core import System
 
@@ -131,7 +132,9 @@ def test_plexos_to_sienna_warns_once_with_fallback_category_counts(caplog: pytes
     warnings = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "r2x_plexos_to_sienna.translation" and record.levelno >= logging.WARNING
+        if record.name == "r2x_plexos_to_sienna.translation"
+        and record.levelno >= logging.WARNING
+        and "Unrecognized PLEXOS generator categories" in record.getMessage()
     ]
     assert len(warnings) == 1
     assert "'-' (2 generators)" in warnings[0]
@@ -158,6 +161,66 @@ def test_plexos_to_sienna_translates_node_to_bus():
     assert bus.number == 123456
     assert bus.base_voltage.magnitude == 115.0
     assert bus.area is result.get_component(Area, "REGION1")
+
+
+@pytest.mark.parametrize(
+    ("second_slack", "extra_slack", "missing_islands", "multiple_islands"),
+    [(-1, 0, 0, 0), (0, 0, 1, 0), (-1, -1, 0, 1)],
+)
+def test_reference_buses_are_checked_per_ac_island(
+    second_slack, extra_slack, missing_islands, multiple_islands, caplog
+):
+    source = System(name="source", auto_add_composed_components=True)
+    nodes = [
+        PLEXOSNode(name="A", voltage=115.0, is_slack_bus=-1),
+        PLEXOSNode(name="B", voltage=115.0, is_slack_bus=extra_slack),
+        PLEXOSNode(name="C", voltage=115.0, is_slack_bus=second_slack),
+        PLEXOSNode(name="D", voltage=115.0),
+        PLEXOSNode(name="OFFLINE", voltage=115.0, units=0, is_slack_bus=-1),
+    ]
+    for node in nodes:
+        source.add_component(node)
+    for name, first, second, units in (("AB", 0, 1, 1), ("CD", 2, 3, 1), ("BC", 1, 2, 0)):
+        line = PLEXOSLine(name=name, resistance=0.01, reactance=0.1, units=units)
+        source.add_component(line)
+        for collection, node in (
+            (CollectionEnum.NodeFrom, nodes[first]),
+            (CollectionEnum.NodeTo, nodes[second]),
+        ):
+            source.add_supplemental_attribute(
+                line, PLEXOSMembership(collection=collection, parent_object=line, child_object=node)
+            )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    assert result.get_component(ACBus, "A").bustype == ACBusTypes.REF
+    assert result.get_component(ACBus, "B").bustype == (ACBusTypes.REF if extra_slack else ACBusTypes.PQ)
+    assert result.get_component(ACBus, "C").bustype == (ACBusTypes.REF if second_slack else ACBusTypes.PQ)
+    warnings = [record.message for record in caplog.records if "have no REF bus" in record.message]
+    assert len(warnings) == (1 if missing_islands else 0)
+    if warnings:
+        assert warnings[0].startswith(f"{missing_islands} in-service AC connected component(s)")
+    warnings = [record.message for record in caplog.records if "have multiple REF buses" in record.message]
+    assert len(warnings) == (1 if multiple_islands else 0)
+    if warnings:
+        assert warnings[0].startswith(f"{multiple_islands} in-service AC connected component(s)")
+
+
+def test_regional_reference_without_slack_flag_is_not_inferred(caplog):
+    source = _build_source_system()
+    node = source.get_component(PLEXOSNode, "NODE1")
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    source.add_supplemental_attribute(
+        node,
+        PLEXOSMembership(collection=CollectionEnum.ReferenceNode, parent_object=region, child_object=node),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    assert result.get_component(ACBus, "NODE1").bustype == ACBusTypes.PQ
+    assert "Regional Reference Node memberships do not identify electrical reference buses" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -224,8 +287,11 @@ def test_line_nodes_use_explicit_base_voltage_fallback(first_voltage, caplog):
     assert branch.arc.from_to.base_voltage.magnitude == 115.0
     assert branch.arc.to_from.base_voltage.magnitude == 115.0
     assert result.get_component(ACBus, "NODE2").magnitude == pytest.approx(1.03)
-    assert "NODE2" in caplog.text and "115.0 kV" in caplog.text
-    assert ("NODE1" in caplog.text) is (first_voltage == 0.0)
+    voltage_warnings = " ".join(
+        record.getMessage() for record in caplog.records if record.name == "r2x_plexos_to_sienna.utils"
+    )
+    assert "NODE2" in voltage_warnings and "115.0 kV" in voltage_warnings
+    assert ("NODE1" in voltage_warnings) is (first_voltage == 0.0)
 
 
 @pytest.mark.parametrize("magnitude", [-0.1, float("nan"), float("inf"), float("-inf")])

@@ -348,17 +348,9 @@ def get_node_number(component: PLEXOSNode, context: PluginContext) -> Result[int
 
 @getter
 def is_slack_bus(component: PLEXOSNode, context: PluginContext) -> Result[ACBusTypes, Any]:
-    """Return slack type for explicit or regional reference-node memberships."""
+    """Map an explicit PLEXOS slack bus to a Sienna electrical reference bus."""
     value = getattr(component, "is_slack_bus", 0)
-    is_reference_node = any(
-        getattr(membership, "collection", None) == CollectionEnum.ReferenceNode
-        for membership in (
-            context.source_system.get_supplemental_attributes_with_component(component)
-            if context.source_system is not None
-            else []
-        )
-    )
-    bustype = ACBusTypes.SLACK if value in (-1, 1) or is_reference_node else ACBusTypes.PQ
+    bustype = ACBusTypes.REF if value in (-1, 1) else ACBusTypes.PQ
     return Ok(bustype)
 
 
