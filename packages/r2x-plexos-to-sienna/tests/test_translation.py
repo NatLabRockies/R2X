@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta
 
@@ -967,6 +968,14 @@ def test_plexos_hydro_energy_limits_translate_to_budget(
     hydro = result.get_component(HydroDispatch, "GEN1")
     profile = result.get_time_series(hydro, name="hydro_budget")
     np.testing.assert_allclose(profile.data, np.repeat(expected_values, hours))
+    multiplier = result._time_series_mgr._metadata_store._con.execute(
+        "SELECT scaling_factor_multiplier FROM time_series_associations WHERE owner_uuid = ? AND name = ?",
+        (str(hydro.uuid), "hydro_budget"),
+    ).fetchone()
+    assert multiplier is not None
+    assert json.loads(multiplier[0]) == {
+        "__metadata__": {"module": "PowerSystems", "function": "get_max_active_power"}
+    }
 
 
 @pytest.mark.parametrize(

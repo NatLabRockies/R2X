@@ -31,6 +31,7 @@ from r2x_sienna.models import (
     Arc,
     Area,
     EnergyReservoirStorage,
+    HydroDispatch,
     Line,
     MonitoredLine,
     PhaseShiftingTransformer,
@@ -1162,6 +1163,95 @@ np.testing.assert_allclose(actual, np.resize(expected, len(actual)), rtol=1e-10,
         [sys.executable, "-c", reverse_script, str(tmp_path), *map(str, expected_mw)],
         capture_output=True,
         text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_hydro_budget_weekly_round_trip(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+    from r2x_plexos.datafile_handler import extract_one_time_series
+    from r2x_sienna.exporter import set_time_series_scaling_factor_multiplier
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    bus = source.get_component(ACBus, "Bus-1")
+    bus.bustype = ACBusTypes.REF
+    hydro = HydroDispatch.example().model_copy(
+        update={
+            "name": "HYDRO",
+            "bus": bus,
+            "category": "hyded",
+            "base_power": 200.0,
+            "rating": 1.0,
+            "active_power": 0.0,
+            "active_power_limits": MinMax(min=0.0, max=1.0),
+        }
+    )
+    source.add_component(hydro)
+    source.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[0.25, 0.75] * 84 + [0.25] * (8760 - 168),
+            name="hydro_budget",
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2023, 1, 1),
+        ),
+        hydro,
+    )
+    set_time_series_scaling_factor_multiplier(source, hydro, "hydro_budget", "get_max_active_power")
+
+    plexos = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    target = plexos.get_component(PLEXOSGenerator, "HYDRO")
+    weekly = plexos.get_time_series(target, name="hydro_budget")
+    assert weekly.resolution == timedelta(weeks=1)
+    assert weekly.data_array[:2] == pytest.approx([16.8, 8.4])
+    PLEXOSExporter.from_context(
+        PluginContext(system=plexos, config=PLEXOSConfig(horizon_year=2023, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+    csv_path = next(tmp_path.glob("Data/PLEXOSGenerator_hydro_budget_*.csv"))
+    parsed_budget = extract_one_time_series(str(csv_path), "HYDRO", year=2023)
+    if (
+        isinstance(parsed_budget, SingleTimeSeries)
+        and parsed_budget.data_array[0] == pytest.approx(16.8)
+        and parsed_budget.data_array[1] == 0.0
+        and parsed_budget.data_array[168] == pytest.approx(8.4)
+    ):
+        pytest.xfail("r2x-plexos parser does not hold weekly DateTime values; upstream fix #126 is required")
+
+    reverse_script = """
+import json
+import sys
+from pathlib import Path
+import numpy as np
+from r2x_core import DataFile, DataStore, PluginContext
+from r2x_plexos import PLEXOSConfig, PLEXOSParser
+from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
+from r2x_plexos_to_sienna.translation import plexos_to_sienna
+from r2x_sienna import SiennaExporter
+from r2x_sienna.models import HydroDispatch
+from r2x_sienna.plugin_config import SiennaExporterConfig
+
+folder = Path(sys.argv[1])
+store = DataStore(path=folder)
+store.add_data([DataFile(name="xml_file", fpath=next(folder.glob("*.xml")))])
+config = PLEXOSConfig(model_name="model_2023", horizon_year=2023,
+                      models=("r2x_plexos.models", "r2x_sienna.models"))
+parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).run().system
+result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
+hydro = result.get_component(HydroDispatch, "HYDRO")
+series = result.get_time_series(hydro, name="hydro_budget")
+np.testing.assert_allclose(series.data_array[:336], [0.5] * 168 + [0.25] * 168)
+row = result._time_series_mgr._metadata_store._con.execute(
+    "SELECT scaling_factor_multiplier FROM time_series_associations WHERE owner_uuid = ? AND name = ?",
+    (str(hydro.uuid), "hydro_budget"),
+).fetchone()
+assert json.loads(row[0])["__metadata__"]["function"] == "get_max_active_power"
+SiennaExporter.from_context(
+    PluginContext(system=result, config=SiennaExporterConfig(output_path=str(folder / "hydro.json")))
+).on_export().unwrap()
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", reverse_script, str(tmp_path)], capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
 

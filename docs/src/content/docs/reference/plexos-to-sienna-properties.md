@@ -130,6 +130,16 @@ root of the PLEXOS efficiency fraction. HydroPowerSimulations applies the mapped
 operating cost to both generation and pumping; the translator warns when a
 nonzero VO&M charge is mapped because this can differ from PLEXOS.
 
+For `HydroDispatch`, PLEXOS daily, weekly, monthly and yearly energy limits
+in GWh are distributed evenly across the represented hours and attached as
+an hourly `hydro_budget` profile. The normalized values have the
+`get_max_active_power` multiplier for PowerSystems retrieval. The original
+hourly profile cannot be recovered from an aggregated limit. Consumers must
+enforce the intended energy-budget periods and account for previously used
+energy when operating on partial or rolling periods; the hourly values alone
+do not establish those constraints. Partial periods are allocated their
+full input budget across the hours represented in the imported horizon.
+
 ## Other Components
 
 | Source class | Target class | Property highlights |

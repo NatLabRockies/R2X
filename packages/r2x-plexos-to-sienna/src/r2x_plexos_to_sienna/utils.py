@@ -447,6 +447,7 @@ def _attach_source_time_series_if_target_exists(source_component: Any, context: 
                     )
             data = source_ts.data
             normalization = None
+            hydro_budget = False
             if load:
                 capacity = get_magnitude(target_component.max_active_power) * get_magnitude(
                     target_component.base_power
@@ -488,6 +489,7 @@ def _attach_source_time_series_if_target_exists(source_component: Any, context: 
                         )
                     data = _get_hydro_budget_values(source_ts, capacity)
                     target_name = "hydro_budget"
+                    hydro_budget = True
                 elif source_ts.name in {"max_active_power", "max_energy_hour", "fixed_load"}:
                     if capacity <= 0:
                         raise ValueError("Hydro power normalization requires a positive generator capacity")
@@ -516,7 +518,7 @@ def _attach_source_time_series_if_target_exists(source_component: Any, context: 
                     getattr(target_component, "name", "<unknown>"),
                 )
                 continue
-            if (hydro or load) and target_name == "max_active_power":
+            if hydro_budget or ((hydro or load) and target_name == "max_active_power"):
                 set_time_series_scaling_factor_multiplier(
                     context.target_system, target_component, target_name, "get_max_active_power"
                 )
