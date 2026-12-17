@@ -4,6 +4,7 @@ import json
 import logging
 import math
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from importlib.resources import files
 from typing import Any, cast
@@ -12,6 +13,7 @@ from infrasys.time_series_manager import TimeSeriesManager
 from infrasys.time_series_models import TimeSeriesStorageType
 from infrasys.utils.sqlite import create_in_memory_db
 from plexosdb import CollectionEnum
+from pydantic import ValidationError
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSLine,
@@ -28,6 +30,7 @@ from r2x_sienna.models import (
     Transformer2W,
     Transformer3W,
 )
+from r2x_sienna.models.named_tuples import FromTo_ToFrom
 from r2x_sienna.units import get_magnitude
 
 from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose_plugin
@@ -88,10 +91,18 @@ def _validate_two_winding_impedances(system: System, context: PluginContext[Any]
 
 
 def _warn_unexported_line_shunt_conductance(system: System) -> None:
-    count = sum(
-        line.g is not None and any(get_magnitude(value) != 0 for value in (line.g.from_to, line.g.to_from))
-        for line in system.get_components(Line, MonitoredLine)
-    )
+    count = 0
+    for line in system.get_components(Line, MonitoredLine):
+        conductance = line.g
+        if isinstance(conductance, Mapping):
+            try:
+                conductance = FromTo_ToFrom.model_validate(conductance)
+            except ValidationError as error:
+                raise ValueError(f"Line {line.name!r} has invalid shunt conductance: {error}") from error
+        if conductance is not None and any(
+            get_magnitude(value) != 0 for value in (conductance.from_to, conductance.to_from)
+        ):
+            count += 1
     if count:
         logger.warning(
             "Cannot export shunt conductance for %s line(s); these values will not survive a PLEXOS round-trip",

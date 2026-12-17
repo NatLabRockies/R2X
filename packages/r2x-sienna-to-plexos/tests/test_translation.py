@@ -379,6 +379,39 @@ def test_zero_line_shunt_conductance_does_not_warn(caplog):
     assert "shunt conductance" not in caplog.text
 
 
+@pytest.mark.parametrize("line_type", [Line, MonitoredLine])
+@pytest.mark.parametrize(
+    ("conductance", "expect_warning"),
+    [
+        ({"from_to": 0.0, "to_from": 0.005}, True),
+        ({"from": 0.005, "to": 0.0}, True),
+        ({"from_to": 0.0, "to_from": 0.0}, False),
+        ({"from": 0.0, "to": 0.0}, False),
+    ],
+)
+def test_unvalidated_line_shunt_conductance(line_type, conductance, expect_warning, caplog):
+    source = _build_source_system()
+    line = line_type.example().model_copy(
+        update={"name": "SHUNT", "arc": source.get_component(Line, "Line-1-2").arc, "g": conductance}
+    )
+    source.add_component(line)
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert ("shunt conductance" in caplog.text) is expect_warning
+
+
+def test_unvalidated_invalid_line_shunt_conductance_fails():
+    source = _build_source_system()
+    line = source.get_component(Line, "Line-1-2")
+    source.remove_component(line)
+    source.add_component(line.model_copy(update={"g": {"from_to": 0.1}}))
+
+    with pytest.raises(ValueError, match=r"Line-1-2.*invalid shunt conductance"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
 @pytest.mark.parametrize("offline_bus", ["Bus-1", "Bus-2"])
 def test_online_devices_on_offline_bus_export_with_zero_units(offline_bus, caplog):
     source = _build_source_system()
