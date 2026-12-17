@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -48,7 +49,7 @@ from r2x_sienna.models.named_tuples import (
 )
 from r2x_sienna.units import ActivePower, get_magnitude
 
-from r2x_core import Ok, PluginContext, Result, System, replace_single_time_series
+from r2x_core import Err, Ok, PluginContext, Result, System, replace_single_time_series
 from r2x_core.rules import AllOfFilter, GetterFilter
 
 from .constants import (
@@ -66,6 +67,28 @@ from .constants import (
 TComponent = TypeVar("TComponent", bound=Component)
 _LOAD_PROFILE_NAMES = {"max_active_power", "load", "fixed_load"}
 _TIME_SERIES_OWNER_BATCH = 500
+_voltage_logger = logging.getLogger(__name__)
+
+
+def _resolve_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float, ValueError]:
+    """Resolve node base voltage in kV, or return an error if no valid value or fallback exists."""
+    voltage = component.voltage
+    if not math.isfinite(voltage) or voltage <= 0:
+        fallback = getattr(context.config, "fallback_base_voltage_kv", None)
+        if fallback is None:
+            return Err(
+                ValueError(
+                    f"Node {component.name!r} has no valid base voltage in kV; "
+                    "set its PLEXOS Voltage or configure fallback_base_voltage_kv"
+                )
+            )
+        _voltage_logger.warning(
+            "Node '%s' has no valid base voltage in kV; using configured fallback %s kV",
+            component.name,
+            fallback,
+        )
+        return Ok(fallback)
+    return Ok(float(voltage))
 
 
 def _first_numeric(value: Any) -> float:

@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+import math
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
 import pytest
+import r2x_sienna_to_plexos.translation as translation_module
 from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
 from infrasys.value_curves import IncrementalCurve, InputOutputCurve
+from plexosdb import CollectionEnum
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSGenerator,
@@ -17,6 +24,7 @@ from r2x_plexos.models import (
     PLEXOSMembership,
     PLEXOSNode,
     PLEXOSReserve,
+    PLEXOSTransformer,
 )
 from r2x_sienna.models import (
     ACBus,
@@ -24,9 +32,15 @@ from r2x_sienna.models import (
     Area,
     EnergyReservoirStorage,
     Line,
+    MonitoredLine,
+    PhaseShiftingTransformer,
+    PhaseShiftingTransformer3W,
     RenewableDispatch,
     Source,
+    TapTransformer,
     ThermalStandard,
+    Transformer2W,
+    Transformer3W,
     TransmissionInterface,
     VariableReserve,
 )
@@ -38,6 +52,7 @@ from r2x_sienna.models.enums import (
     ThermalFuels,
 )
 from r2x_sienna.models.named_tuples import FromTo_ToFrom, InputOutput, MinMax, UpDown
+from r2x_sienna.units import Voltage
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 from r2x_sienna_to_plexos.translation import sienna_to_plexos
 
@@ -162,6 +177,561 @@ def test_sienna_to_plexos_returns_system():
     assert result.name == "PLEXOS"
 
 
+@pytest.mark.parametrize("maximum", [0.8, 0.0])
+def test_generator_max_capacity_uses_active_power_limit(tmp_path, maximum):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    generator = source.get_component(ThermalStandard, "THERM1")
+    generator.rating = 1.2
+    generator.active_power_limits = MinMax(min=0.0, max=maximum)
+
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    translated = target.get_component(PLEXOSGenerator, "THERM1")
+    assert translated.max_capacity == pytest.approx(maximum * 100.0)
+    assert translated.min_stable_level == pytest.approx(50.0 if maximum else 0.0)
+    assert translated.rating == pytest.approx(120.0)
+    assert generator.active_power_limits.max == maximum
+
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    generator_ids = {
+        obj.findtext("p:object_id", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+        if obj.findtext("p:name", namespaces=ns) == "THERM1"
+    }
+    memberships = [
+        member
+        for member in root.findall("p:t_membership", ns)
+        if member.findtext("p:child_object_id", namespaces=ns) in generator_ids
+    ]
+    membership_ids = {member.findtext("p:membership_id", namespaces=ns) for member in memberships}
+    collection_ids = {member.findtext("p:collection_id", namespaces=ns) for member in memberships}
+    properties = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+    }
+    values = {
+        properties[data.findtext("p:property_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in membership_ids
+        and properties.get(data.findtext("p:property_id", namespaces=ns))
+        in {"Max Capacity", "Rating", "Min Stable Level"}
+    }
+    for property_name in ("Max Capacity", "Min Stable Level"):
+        if property_name in values:
+            continue
+        defaults = [
+            float(prop.findtext("p:default_value", namespaces=ns))
+            for prop in root.findall("p:t_property", ns)
+            if prop.findtext("p:name", namespaces=ns) == property_name
+            and prop.findtext("p:collection_id", namespaces=ns) in collection_ids
+        ]
+        assert defaults == [0.0]
+        values[property_name] = defaults[0]
+    assert values == {
+        "Max Capacity": maximum * 100.0,
+        "Rating": 120.0,
+        "Min Stable Level": 50.0 if maximum else 0.0,
+    }
+
+
+@pytest.mark.parametrize(("minimum", "maximum"), [(1.2, 0.8), (0.02, 0.0), (0.01, 0.00004)])
+def test_generator_minimum_does_not_exceed_translated_maximum(minimum, maximum):
+    source = _build_source_system()
+    generator = source.get_component(ThermalStandard, "THERM1")
+    generator.active_power_limits = MinMax(min=minimum, max=maximum)
+
+    translated = sienna_to_plexos(source, config=SiennaToPlexosConfig()).get_component(
+        PLEXOSGenerator, "THERM1"
+    )
+
+    assert translated.max_capacity == pytest.approx(round(maximum * 100.0, 2))
+    assert translated.min_stable_level == pytest.approx(translated.max_capacity)
+
+
+@pytest.mark.parametrize("angle", [-0.25, 0.0, 0.25])
+def test_two_winding_tap_and_phase_are_translated(angle):
+    source = _build_source_system()
+    arc = source.get_component(Line, "Line-1-2").arc
+    source.add_component(TapTransformer.example().model_copy(update={"name": "TAP", "arc": arc, "tap": 1.07}))
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={"name": "PHASE", "arc": arc, "tap": 0.92, chr(0x03B1): angle}
+        )
+    )
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert result.get_component(PLEXOSTransformer, "TAP").ac_tap_ratio == pytest.approx(1.07)
+    phase = result.get_component(PLEXOSTransformer, "PHASE")
+    assert phase.ac_tap_ratio == pytest.approx(0.92)
+    assert phase.ac_fixed_shift_angle == pytest.approx(math.degrees(angle))
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer2W, TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize(
+    ("source_base", "target_base", "expected"),
+    [(200.0, 100.0, (0.01, 0.05)), (100.0, 100.0, (0.02, 0.1)), (50.0, 200.0, (0.08, 0.4))],
+)
+def test_two_winding_impedances_use_plexos_base(transformer_type, source_base, target_base, expected):
+    source = _build_source_system()
+    transformer = transformer_type.example().model_copy(
+        update={
+            "name": "TWO-WINDING",
+            "arc": source.get_component(Line, "Line-1-2").arc,
+            "base_power": source_base,
+            "r": 0.02,
+            "x": 0.1,
+        }
+    )
+    source.add_component(transformer)
+
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig(plexos_mva_base=target_base))
+
+    translated = target.get_component(PLEXOSTransformer, "TWO-WINDING")
+    assert translated.resistance == pytest.approx(expected[0])
+    assert translated.reactance == pytest.approx(expected[1])
+    assert (transformer.r, transformer.x) == (0.02, 0.1)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer2W, TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize("base", [None, 0.0, -1.0, float("nan"), float("inf")])
+def test_invalid_two_winding_base_fails_before_translation(transformer_type, base, monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, "base_power": base}
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=r"INVALID.*base_power"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("field", ["r", "x"])
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), 1e308])
+def test_invalid_two_winding_impedance_fails_before_translation(field, value, monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={
+                "name": "INVALID",
+                "arc": source.get_component(Line, "Line-1-2").arc,
+                "base_power": 1.0,
+                field: value,
+            }
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=rf"INVALID.*{field}="):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+def test_underflowing_two_winding_impedance_fails_before_translation(monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={
+                "name": "INVALID",
+                "arc": source.get_component(Line, "Line-1-2").arc,
+                "base_power": 1e300,
+                "r": 1e-300,
+            }
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=r"INVALID.*r="):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("transformer_type", [TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize("tap", [0.0, float("nan"), float("inf")])
+def test_invalid_two_winding_tap_fails_before_translation(transformer_type, tap):
+    source = _build_source_system()
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, "tap": tap}
+        )
+    )
+    with pytest.raises(ValueError, match=r"INVALID.*tap"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("angle", [float("nan"), float("inf"), 1e308])
+def test_invalid_phase_angle_fails_before_translation(angle):
+    source = _build_source_system()
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, chr(0x03B1): angle}
+        )
+    )
+    with pytest.raises(ValueError, match=r"INVALID.*(phase|angle)"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("line_type", [Line, MonitoredLine])
+def test_warns_when_nonzero_line_shunt_conductance_cannot_be_exported(line_type, caplog):
+    source = _build_source_system()
+    line = line_type.example().model_copy(
+        update={
+            "name": "SHUNT",
+            "arc": source.get_component(Line, "Line-1-2").arc,
+            "g": FromTo_ToFrom(from_to=0.0, to_from=0.005),
+        }
+    )
+    source.add_component(line)
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert "shunt conductance" in caplog.text
+    assert "1" in caplog.text
+
+
+def test_zero_line_shunt_conductance_does_not_warn(caplog):
+    source = _build_source_system()
+    source.get_component(Line, "Line-1-2").g = FromTo_ToFrom(from_to=0.0, to_from=0.0)
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert "shunt conductance" not in caplog.text
+
+
+@pytest.mark.parametrize("line_type", [Line, MonitoredLine])
+@pytest.mark.parametrize(
+    ("conductance", "expect_warning"),
+    [
+        ({"from_to": 0.0, "to_from": 0.005}, True),
+        ({"from": 0.005, "to": 0.0}, True),
+        ({"from_to": 0.0, "to_from": 0.0}, False),
+        ({"from": 0.0, "to": 0.0}, False),
+    ],
+)
+def test_unvalidated_line_shunt_conductance(line_type, conductance, expect_warning, caplog):
+    source = _build_source_system()
+    line = line_type.example().model_copy(
+        update={"name": "SHUNT", "arc": source.get_component(Line, "Line-1-2").arc, "g": conductance}
+    )
+    source.add_component(line)
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert ("shunt conductance" in caplog.text) is expect_warning
+
+
+def test_unvalidated_invalid_line_shunt_conductance_fails():
+    source = _build_source_system()
+    line = source.get_component(Line, "Line-1-2")
+    source.remove_component(line)
+    source.add_component(line.model_copy(update={"g": {"from_to": 0.1}}))
+
+    with pytest.raises(ValueError, match=r"Line-1-2.*invalid shunt conductance"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("offline_bus", ["Bus-1", "Bus-2"])
+def test_online_devices_on_offline_bus_export_with_zero_units(offline_bus, caplog):
+    source = _build_source_system()
+    source.get_component(ACBus, offline_bus).available = False
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={"name": "TRANSFORMER", "arc": source.get_component(Line, "Line-1-2").arc}
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.translation"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSLine, "Line-1-2").units == 0
+    assert result.get_component(PLEXOSTransformer, "TRANSFORMER").units == 0
+    assert result.get_component(PLEXOSGenerator, "THERM1").units == 1
+    assert result.get_component(PLEXOSBattery, "BAT1").units == (0 if offline_bus == "Bus-2" else 1)
+    assert source.get_component(Line, "Line-1-2").available is True
+    assert "TRANSFORMER" in caplog.text and offline_bus in caplog.text
+
+
+def test_offline_battery_on_online_bus_exports_zero_units():
+    source = _build_source_system()
+    source.get_component(EnergyReservoirStorage, "BAT1").available = False
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert result.get_component(PLEXOSBattery, "BAT1").units == 0
+
+
+def test_three_winding_leg_on_offline_bus_exports_zero_units():
+    source = System(name="source", auto_add_composed_components=True)
+    star = ACBus(name="star", number=4)
+    primary = ACBus(name="primary", number=1, available=False)
+    secondary = ACBus(name="secondary", number=2)
+    tertiary = ACBus(name="tertiary", number=3)
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={
+                "name": "three-winding",
+                "star_bus": star,
+                "primary_star_arc": Arc(from_to=primary, to_from=star),
+                "secondary_star_arc": Arc(from_to=secondary, to_from=star),
+                "tertiary_star_arc": Arc(from_to=tertiary, to_from=star),
+            }
+        )
+    )
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    assert {t.name: t.units for t in result.get_components(PLEXOSTransformer)} == {
+        "three-winding_primary": 0,
+        "three-winding_secondary": 1,
+        "three-winding_tertiary": 1,
+    }
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize("base_field", ["base_power_12", "base_power_23", "base_power_13"])
+@pytest.mark.parametrize("invalid_base", [0.0, -1.0, float("nan"), float("inf")])
+def test_sienna_to_plexos_rejects_invalid_three_winding_base(transformer_type, base_field, invalid_base):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", base_field: invalid_base}
+    )
+    source.add_component(transformer)
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    message = str(exc_info.value)
+    assert "invalid-transformer" in message
+    assert base_field in message
+    assert str(invalid_base) in message
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
+def test_sienna_to_plexos_rejects_nonfinite_three_winding_impedance(transformer_type, impedance_field):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", impedance_field: float("nan")}
+    )
+    source.add_component(transformer)
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "invalid-transformer" in str(exc_info.value)
+    assert impedance_field in str(exc_info.value)
+    assert "nan" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
+@pytest.mark.parametrize("missing", [False, True])
+def test_sienna_to_plexos_rejects_missing_three_winding_impedance(
+    transformer_type, impedance_field, missing, monkeypatch
+):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={"name": "invalid-transformer", impedance_field: None}
+    )
+    source.add_component(transformer)
+    if missing:
+        delattr(transformer, impedance_field)
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance validation"),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "invalid-transformer" in str(exc_info.value)
+    assert f"{impedance_field}=None" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize(
+    "impedance_field", ["r_primary", "x_primary", "r_secondary", "x_secondary", "r_tertiary", "x_tertiary"]
+)
+def test_sienna_to_plexos_rejects_converted_impedance_overflow(
+    transformer_type, impedance_field, monkeypatch
+):
+    source = System(name="source", auto_add_composed_components=True)
+    transformer = transformer_type.example().model_copy(
+        update={
+            "name": "overflow-transformer",
+            "base_power_12": 1.0,
+            "base_power_23": 1.0,
+            "base_power_13": 1.0,
+            impedance_field: 1e308,
+        }
+    )
+    source.add_component(transformer)
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance overflow validation"),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert "overflow-transformer" in str(exc_info.value)
+    assert impedance_field in str(exc_info.value)
+    assert "1e+308" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+def test_sienna_to_plexos_translates_large_finite_three_winding_impedance(transformer_type):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        transformer_type.example().model_copy(update={"name": "large-transformer", "r_primary": 1e307})
+    )
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    primary = result.get_component(PLEXOSTransformer, "large-transformer_primary")
+
+    assert primary.resistance == pytest.approx(1e307)
+
+
+def test_sienna_to_plexos_rejects_converted_impedance_underflow(monkeypatch):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={"name": "underflow-transformer", "base_power_12": 1e300, "r_primary": 1e-300}
+        )
+    )
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before impedance underflow validation"),
+    )
+
+    with pytest.raises(ValueError, match=r"underflow-transformer.*r_primary"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+def test_three_winding_validation_precedes_rule_application(monkeypatch):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        Transformer3W.example().model_copy(update={"name": "invalid-transformer", "base_power_13": 0.0})
+    )
+    monkeypatch.setattr(
+        translation_module,
+        "apply_rules_to_context",
+        lambda context: pytest.fail("Translation rules ran before transformer validation"),
+    )
+
+    with pytest.raises(ValueError, match="invalid-transformer"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer3W, PhaseShiftingTransformer3W])
+@pytest.mark.parametrize("offline_winding", [None, "primary", "secondary", "tertiary", "all"])
+def test_sienna_to_plexos_translates_valid_three_winding_transformer(transformer_type, offline_winding):
+    source = System(name="source", auto_add_composed_components=True)
+    star = ACBus(name="star", number=4)
+    primary = ACBus(name="primary-terminal", number=1)
+    secondary = ACBus(name="secondary-terminal", number=2)
+    tertiary = ACBus(name="tertiary-terminal", number=3)
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={
+                "name": "valid-transformer",
+                "star_bus": star,
+                "available": offline_winding != "all",
+                "available_primary": offline_winding != "primary",
+                "available_secondary": offline_winding != "secondary",
+                "available_tertiary": offline_winding != "tertiary",
+                "primary_star_arc": Arc(from_to=primary, to_from=star),
+                "secondary_star_arc": Arc(from_to=secondary, to_from=star),
+                "tertiary_star_arc": Arc(from_to=tertiary, to_from=star),
+            }
+        )
+    )
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    windings = {item.name: item for item in result.get_components(PLEXOSTransformer)}
+    assert set(windings) == {
+        "valid-transformer_primary",
+        "valid-transformer_secondary",
+        "valid-transformer_tertiary",
+    }
+    for arm in ("primary", "secondary", "tertiary"):
+        winding = windings[f"valid-transformer_{arm}"]
+        assert winding.units == (0 if offline_winding in (arm, "all") else 1)
+        memberships = [
+            (membership.collection, membership.child_object.name)
+            for membership in result.get_supplemental_attributes_with_component(winding, PLEXOSMembership)
+            if membership.parent_object == winding
+            and membership.collection in (CollectionEnum.NodeFrom, CollectionEnum.NodeTo)
+        ]
+        assert len(memberships) == 2
+        assert set(memberships) == {
+            (CollectionEnum.NodeFrom, f"{arm}-terminal"),
+            (CollectionEnum.NodeTo, "star"),
+        }
+
+
+def test_offline_three_winding_leg_is_written_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = System(name="source", auto_add_composed_components=True)
+    star = ACBus(name="star", number=4)
+    terminals = [ACBus(name=name, number=index) for index, name in enumerate(("p", "s", "t"), 1)]
+    source.add_component(
+        Transformer3W.example().model_copy(
+            update={
+                "name": "three-winding",
+                "star_bus": star,
+                "available_secondary": False,
+                "primary_star_arc": Arc(from_to=terminals[0], to_from=star),
+                "secondary_star_arc": Arc(from_to=terminals[1], to_from=star),
+                "tertiary_star_arc": Arc(from_to=terminals[2], to_from=star),
+            }
+        )
+    )
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        member.findtext("p:membership_id", namespaces=ns): objects.get(
+            member.findtext("p:child_object_id", namespaces=ns)
+        )
+        for member in root.findall("p:t_membership", ns)
+    }
+    units_ids = {
+        prop.findtext("p:property_id", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:name", namespaces=ns) == "Units"
+    }
+    units = {
+        memberships[data.findtext("p:membership_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in memberships
+        and data.findtext("p:property_id", namespaces=ns) in units_ids
+        and memberships[data.findtext("p:membership_id", namespaces=ns)]
+        in {"three-winding_primary", "three-winding_secondary", "three-winding_tertiary"}
+    }
+    assert units == {"three-winding_primary": 1, "three-winding_secondary": 0, "three-winding_tertiary": 1}
+
+
 def test_sienna_to_plexos_persists_supplemental_attributes(tmp_path):
     result = sienna_to_plexos(_build_source_system(), config=SiennaToPlexosConfig())
     result.to_json(tmp_path / "system.json")
@@ -178,6 +748,206 @@ def test_sienna_to_plexos_translates_buses_to_nodes():
     node_names = {n.name for n in nodes}
     assert "Bus-1" in node_names
     assert "Bus-2" in node_names
+
+
+@pytest.mark.parametrize(
+    ("base_voltage", "magnitude", "expected_voltage"),
+    [(15.75, 1.0234, 15.75), (Voltage(15750.0, "V"), 0.0, 15.75)],
+)
+def test_sienna_to_plexos_preserves_bus_voltage(base_voltage, magnitude, expected_voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(ACBus(name="BUS", number=1, base_voltage=base_voltage, magnitude=magnitude))
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    node = result.get_component(PLEXOSNode, "BUS")
+    assert node.voltage == pytest.approx(expected_voltage)
+    assert node.ac_voltage_magnitude == pytest.approx(magnitude)
+
+
+@pytest.mark.parametrize("base_voltage", [115, 15.75])
+def test_sienna_to_plexos_preserves_unvalidated_numeric_base_voltage(base_voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    bus = ACBus(name="BUS", number=1, base_voltage=115.0).model_copy(update={"base_voltage": base_voltage})
+    source.add_component(bus)
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSNode, "BUS").voltage == pytest.approx(base_voltage)
+
+
+@pytest.mark.parametrize("magnitude", [None, float("nan"), float("inf"), -0.1])
+def test_sienna_to_plexos_warns_when_bus_magnitude_cannot_be_exported(magnitude, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(
+        ACBus(name="BUS", number=1, base_voltage=115.0).model_copy(update={"magnitude": magnitude})
+    )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.getters"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSNode, "BUS").ac_voltage_magnitude == 1.0
+    assert any("BUS" in record.message and "magnitude" in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize("base_voltage", [None, 0.0, -1.0, float("inf"), float("nan")])
+def test_sienna_to_plexos_warns_when_bus_base_voltage_is_missing(base_voltage, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    bus = ACBus(name="BUS", number=1, base_voltage=115.0, magnitude=1.02)
+    source.add_component(bus.model_copy(update={"base_voltage": base_voltage}))
+
+    with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.getters"):
+        result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    node = result.get_component(PLEXOSNode, "BUS")
+    assert node.voltage == 0.0
+    assert node.ac_voltage_magnitude == pytest.approx(1.02)
+    assert any("BUS" in record.message and "base voltage" in record.message for record in caplog.records)
+
+
+def test_sienna_to_plexos_writes_bus_voltage_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(ACBus(name="BUS", number=1, base_voltage=15.75, magnitude=1.0234))
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    exporter = PLEXOSExporter.from_context(
+        PluginContext(system=result, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    )
+    exporter.on_export().unwrap()
+
+    xml_path = next(tmp_path.glob("*.xml"))
+    root = ET.parse(xml_path).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        membership.findtext("p:membership_id", namespaces=ns): membership.findtext(
+            "p:collection_id", namespaces=ns
+        )
+        for membership in root.findall("p:t_membership", ns)
+        if objects.get(membership.findtext("p:child_object_id", namespaces=ns)) == "BUS"
+    }
+    property_names = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:collection_id", namespaces=ns) in memberships.values()
+        and prop.findtext("p:name", namespaces=ns) in {"Voltage", "AC Voltage Magnitude"}
+    }
+    properties = {
+        property_names[data.findtext("p:property_id", namespaces=ns)]: float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if data.findtext("p:membership_id", namespaces=ns) in memberships
+        and data.findtext("p:property_id", namespaces=ns) in property_names
+    }
+    assert properties == {"Voltage": 15.75, "AC Voltage Magnitude": 1.0234}
+
+
+def test_sienna_to_plexos_writes_transformer_tap_and_phase_to_xml(tmp_path):
+    from r2x_plexos import PLEXOSConfig, PLEXOSExporter
+
+    from r2x_core import PluginContext
+
+    source = _build_source_system()
+    arc = source.get_component(Line, "Line-1-2").arc
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={"name": "SIMPLE", "arc": arc, "base_power": 200.0, "r": 0.02, "x": 0.1}
+        )
+    )
+    source.add_component(
+        TapTransformer.example().model_copy(
+            update={"name": "TAP", "arc": arc, "tap": 1.07, "base_power": 200.0, "r": 0.02, "x": 0.1}
+        )
+    )
+    source.add_component(
+        PhaseShiftingTransformer.example().model_copy(
+            update={
+                "name": "PHASE",
+                "arc": arc,
+                "tap": 0.92,
+                chr(0x03B1): -0.25,
+                "base_power": 50.0,
+                "r": 0.02,
+                "x": 0.1,
+            }
+        )
+    )
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+    PLEXOSExporter.from_context(
+        PluginContext(system=target, config=PLEXOSConfig(horizon_year=2030, output_path=str(tmp_path)))
+    ).on_export().unwrap()
+
+    root = ET.parse(next(tmp_path.glob("*.xml"))).getroot()
+    ns = {"p": "http://tempuri.org/MasterDataSet.xsd"}
+    objects = {
+        obj.findtext("p:object_id", namespaces=ns): obj.findtext("p:name", namespaces=ns)
+        for obj in root.findall("p:t_object", ns)
+    }
+    memberships = {
+        member.findtext("p:membership_id", namespaces=ns): objects.get(
+            member.findtext("p:child_object_id", namespaces=ns)
+        )
+        for member in root.findall("p:t_membership", ns)
+    }
+    names = {
+        prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
+        for prop in root.findall("p:t_property", ns)
+        if prop.findtext("p:name", namespaces=ns)
+        in {"AC Tap Ratio", "AC Fixed Shift Angle", "Resistance", "Reactance"}
+    }
+    properties = {
+        (memberships[data.findtext("p:membership_id", namespaces=ns)], names[prop_id]): float(
+            data.findtext("p:value", namespaces=ns)
+        )
+        for data in root.findall("p:t_data", ns)
+        if (prop_id := data.findtext("p:property_id", namespaces=ns)) in names
+        and data.findtext("p:membership_id", namespaces=ns) in memberships
+        and memberships[data.findtext("p:membership_id", namespaces=ns)] in {"SIMPLE", "TAP", "PHASE"}
+    }
+    assert properties[("TAP", "AC Tap Ratio")] == pytest.approx(1.07)
+    assert properties[("PHASE", "AC Tap Ratio")] == pytest.approx(0.92)
+    assert properties[("PHASE", "AC Fixed Shift Angle")] == pytest.approx(math.degrees(-0.25))
+    for name in ("SIMPLE", "TAP"):
+        assert properties[(name, "Resistance")] == pytest.approx(0.01)
+        assert properties[(name, "Reactance")] == pytest.approx(0.05)
+    assert properties[("PHASE", "Resistance")] == pytest.approx(0.04)
+    assert properties[("PHASE", "Reactance")] == pytest.approx(0.2)
+
+    reverse_script = """
+import sys
+from pathlib import Path
+from r2x_core import DataFile, DataStore, PluginContext
+from r2x_plexos import PLEXOSConfig, PLEXOSParser
+from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
+from r2x_plexos_to_sienna.translation import plexos_to_sienna
+from r2x_sienna.models import Transformer2W, TapTransformer, PhaseShiftingTransformer
+
+folder = Path(sys.argv[1])
+store = DataStore(path=folder)
+store.add_data([DataFile(name="xml_file", fpath=next(folder.glob("*.xml")))])
+config = PLEXOSConfig(model_name="model_2030", horizon_year=2030,
+                      models=("r2x_plexos.models", "r2x_sienna.models"))
+parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).run().system
+result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
+tap = result.get_component(TapTransformer, "TAP")
+phase = result.get_component(PhaseShiftingTransformer, "PHASE")
+simple = result.get_component(Transformer2W, "SIMPLE")
+assert abs(tap.tap - 1.07) < 1e-12
+assert abs(phase.tap - 0.92) < 1e-12
+assert abs(getattr(phase, chr(0x03B1)) - (-0.25)) < 1e-12
+for transformer, r, x in ((simple, 0.01, 0.05), (tap, 0.01, 0.05), (phase, 0.04, 0.2)):
+    assert transformer.base_power == 100.0
+    assert abs(transformer.r - r) < 1e-12
+    assert abs(transformer.x - x) < 1e-12
+"""
+    subprocess.run([sys.executable, "-c", reverse_script, str(tmp_path)], check=True, capture_output=True)
 
 
 def test_sienna_to_plexos_translates_thermal_generator():

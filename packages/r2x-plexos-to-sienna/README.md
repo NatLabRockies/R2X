@@ -78,6 +78,18 @@ Region and node loads without applicable demand are omitted before translation.
 If distinct retained region, node, or purchaser loads would have the same name,
 translation raises an error rather than producing an invalid Sienna system.
 
+Nodes must have a valid positive PLEXOS `Voltage` in kV. If one is missing,
+translation fails unless an explicit fallback is configured:
+
+```python
+config = PlexosToSiennaConfig(fallback_base_voltage_kv=115.0)
+sienna_system = plexos_to_sienna(plexos_system, config)
+```
+
+The fallback is used only for nodes without a valid voltage and logs each affected
+node. Choose a value appropriate for the network; one fallback may not be suitable
+for models with multiple voltage levels. Per-unit voltage magnitude remains separate.
+
 - [Function and configuration reference](https://natlabrockies.github.io/R2X/reference/python-api/#plexos_to_sienna)
 - [Property mappings](https://natlabrockies.github.io/R2X/reference/plexos-to-sienna-properties/)
 - [Translation source](src/r2x_plexos_to_sienna/translation.py) and [packaged rules](src/r2x_plexos_to_sienna/config/rules.json)

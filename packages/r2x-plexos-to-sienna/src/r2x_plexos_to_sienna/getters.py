@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 import math
 from collections.abc import Mapping
 from typing import Any
@@ -72,12 +73,15 @@ from .utils import (
     _get_target_system_base_power,
     _get_transformer_base_power,
     _get_trf_phase_angle_radians,
+    _resolve_base_voltage,
     _sync_time_series_for_source,
     _to_per_unit_power,
 )
 from .utils import (
     get_plexos_node_number as _get_plexos_node_number,
 )
+
+_voltage_logger = logging.getLogger(__name__)
 
 
 @getter
@@ -308,15 +312,21 @@ def get_node_zone(component: PLEXOSNode, context: PluginContext) -> Result[Any, 
 
 
 @getter
-def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float, Any]:
-    """Get the voltage of a node. Try 'voltage', then 'ac_voltage_magnitude', else default to 1.0."""
-    voltage = getattr(component, "voltage", 0.0)
-    if voltage and voltage != 0.0:
-        return Ok(float(voltage))
-    ac_voltage = getattr(component, "ac_voltage_magnitude", 0.0)
-    if ac_voltage and ac_voltage != 0.0:
-        return Ok(float(ac_voltage))
-    return Ok(1.0)
+def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float, ValueError]:
+    """Get the node's base voltage in kV, using an explicit fallback if needed."""
+    return _resolve_base_voltage(component, context)
+
+
+@getter
+def get_node_voltage_magnitude(component: PLEXOSNode, context: PluginContext) -> Result[float | None, Any]:
+    """Get the per-unit node voltage magnitude when finite and nonnegative."""
+    magnitude = component.ac_voltage_magnitude
+    if not math.isfinite(magnitude) or magnitude < 0:
+        _voltage_logger.warning(
+            "Node '%s' has invalid voltage magnitude %s; leaving it unset", component.name, magnitude
+        )
+        return Ok(None)
+    return Ok(float(magnitude))
 
 
 @getter
@@ -396,13 +406,12 @@ def get_line_arc(component: PLEXOSLine | PLEXOSTransformer, context: PluginConte
 
 @getter
 def get_line_conductance(component: PLEXOSLine, context: PluginContext) -> Result[FromTo_ToFrom, Any]:
-    """Get the conductance of a line as a FromTo_ToFrom namedtuple (g = 1/r)."""
-    r = None
-    if hasattr(component, "resistance") and component.resistance:
-        r = _first_numeric(component.resistance)
-    if r and r != 0.0:
-        g = 1.0 / r
-        return Ok(FromTo_ToFrom(from_to=g, to_from=g))
+    """Use zero shunt conductance when PLEXOS does not provide it."""
+    if not context.metadata.get("line_shunt_conductance_warning"):
+        _voltage_logger.warning(
+            "PLEXOS line shunt conductance is unavailable; using zero for translated lines"
+        )
+        context.metadata["line_shunt_conductance_warning"] = True
     return Ok(FromTo_ToFrom(from_to=0.0, to_from=0.0))
 
 
@@ -845,14 +854,14 @@ def get_pump_turbine_efficiency(
 def get_gen_status(component: PLEXOSGenerator, context: PluginContext) -> Result[bool, Any]:
     """Get the commitment status of a generator (True when any units are online)."""
     value = getattr(component, "units", 0)
-    return Ok(int(value or 0) > 0)
+    return Ok(float(value or 0) > 0)
 
 
 @getter
 def get_available_from_units(component: Any, context: PluginContext) -> Result[bool, Any]:
     """Map a PLEXOS ``units`` count to a boolean availability flag."""
     value = getattr(component, "units", 0)
-    return Ok(int(value or 0) > 0)
+    return Ok(float(value or 0) > 0)
 
 
 @getter

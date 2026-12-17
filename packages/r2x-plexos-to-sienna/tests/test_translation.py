@@ -11,6 +11,7 @@ from infrasys import SingleTimeSeries
 from infrasys.normalization import NormalizationByValue
 from loguru import logger
 from plexosdb import CollectionEnum
+from r2x_plexos import PLEXOSParser, set_scenario_priority
 from r2x_plexos.models import (
     PLEXOSBattery,
     PLEXOSGenerator,
@@ -22,8 +23,10 @@ from r2x_plexos.models import (
     PLEXOSRegion,
     PLEXOSReserve,
     PLEXOSStorage,
+    PLEXOSTransformer,
     PLEXOSZone,
 )
+from r2x_plexos.models.context import get_scenario_priority
 from r2x_plexos_to_sienna import utils as plexos_utils
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
 from r2x_plexos_to_sienna.translation import plexos_to_sienna
@@ -40,8 +43,10 @@ from r2x_sienna.models import (
     PowerLoad,
     RenewableDispatch,
     RenewableNonDispatch,
+    SynchronousCondenser,
     ThermalMultiStart,
     ThermalStandard,
+    Transformer2W,
     TransmissionInterface,
     TwoTerminalGenericHVDCLine,
     VariableReserve,
@@ -155,6 +160,94 @@ def test_plexos_to_sienna_translates_node_to_bus():
     assert bus.area is result.get_component(Area, "REGION1")
 
 
+@pytest.mark.parametrize(
+    ("voltage", "magnitude", "expected_base", "expected_magnitude"),
+    [
+        (345.0, 1.03, 345.0, 1.03),
+        (115.0, None, 115.0, 1.0),
+        (115.0, 0.0, 115.0, 0.0),
+    ],
+)
+def test_plexos_node_voltage_units(voltage, magnitude, expected_base, expected_magnitude):
+    kwargs = {"name": "NODE", "voltage": voltage}
+    if magnitude is not None:
+        kwargs["ac_voltage_magnitude"] = magnitude
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(PLEXOSNode(**kwargs))
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig(fallback_base_voltage_kv=230.0))
+
+    bus = result.get_component(ACBus, "NODE")
+    assert bus.magnitude == pytest.approx(expected_magnitude)
+    assert bus.base_voltage.magnitude == pytest.approx(expected_base)
+
+
+@pytest.mark.parametrize("voltage", [0.0, float("inf")])
+def test_plexos_node_missing_base_voltage_requires_explicit_fallback(voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(PLEXOSNode(name="NODE", voltage=voltage))
+
+    with pytest.raises(ValueError, match=r"NODE.*fallback_base_voltage_kv"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+
+@pytest.mark.parametrize("fallback", [0.0, -1.0, float("inf"), float("nan")])
+def test_invalid_base_voltage_fallback_is_rejected(fallback):
+    with pytest.raises(ValueError):
+        PlexosToSiennaConfig(fallback_base_voltage_kv=fallback)
+
+
+@pytest.mark.parametrize("first_voltage", [0.0, 115.0])
+def test_line_nodes_use_explicit_base_voltage_fallback(first_voltage, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    nodes = (
+        PLEXOSNode(name="NODE1", voltage=first_voltage),
+        PLEXOSNode(name="NODE2", voltage=0.0, ac_voltage_magnitude=1.03),
+    )
+    line = PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1)
+    for node in nodes:
+        source.add_component(node)
+    source.add_component(line)
+    for collection, node in zip((CollectionEnum.NodeFrom, CollectionEnum.NodeTo), nodes, strict=True):
+        source.add_supplemental_attribute(
+            line, PLEXOSMembership(collection=collection, parent_object=line, child_object=node)
+        )
+
+    missing_node = "NODE1" if first_voltage == 0.0 else "NODE2"
+    with pytest.raises(ValueError, match=rf"{missing_node}.*fallback_base_voltage_kv"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.utils"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig(fallback_base_voltage_kv=115.0))
+
+    branch = result.get_component(Line, "LINE1")
+    assert branch.arc.from_to.base_voltage.magnitude == 115.0
+    assert branch.arc.to_from.base_voltage.magnitude == 115.0
+    assert result.get_component(ACBus, "NODE2").magnitude == pytest.approx(1.03)
+    assert "NODE2" in caplog.text and "115.0 kV" in caplog.text
+    assert ("NODE1" in caplog.text) is (first_voltage == 0.0)
+
+
+@pytest.mark.parametrize("magnitude", [-0.1, float("nan"), float("inf"), float("-inf")])
+def test_plexos_node_invalid_voltage_magnitude(magnitude, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(PLEXOSNode(name="NODE", voltage=345.0, ac_voltage_magnitude=magnitude))
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.getters"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    bus = result.get_component(ACBus, "NODE")
+    assert bus.base_voltage.magnitude == pytest.approx(345.0)
+    assert bus.magnitude is None
+    assert any(
+        record.name == "r2x_plexos_to_sienna.getters"
+        and record.levelno == logging.WARNING
+        and "NODE" in record.message
+        and "magnitude" in record.message
+        for record in caplog.records
+    )
+
+
 def test_separate_translations_assign_node_numbers_independently():
     first = plexos_to_sienna(_build_source_system("FIRST_BUS"), config=PlexosToSiennaConfig())
     second = plexos_to_sienna(_build_source_system("SECOND_BUS"), config=PlexosToSiennaConfig())
@@ -167,7 +260,8 @@ def test_separate_translations_assign_node_numbers_independently():
     ("category", "target_type"),
     [("line", Line), ("monitored-line", MonitoredLine)],
 )
-def test_plexos_line_power_fields_are_normalized(category, target_type):
+@pytest.mark.parametrize("units", [0, 1])
+def test_plexos_line_power_fields_are_normalized(category, target_type, units):
     source = _build_source_system()
     node2 = PLEXOSNode(name="NODE_2", voltage=115.0)
     source.add_component(node2)
@@ -179,6 +273,7 @@ def test_plexos_line_power_fields_are_normalized(category, target_type):
         max_flow=100.0,
         resistance=0.01,
         reactance=0.1,
+        units=units,
     )
     source.add_component(line)
     nodes = {node.name: node for node in source.get_components(PLEXOSNode)}
@@ -197,11 +292,160 @@ def test_plexos_line_power_fields_are_normalized(category, target_type):
 
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
     translated = result.get_component(target_type, "LINE1")
+    assert translated.available is bool(units)
+    assert translated.g is not None
+    assert translated.g.from_to == 0.0
+    assert translated.g.to_from == 0.0
+    assert translated.r == pytest.approx(0.01)
     assert translated.rating == pytest.approx(1.0)
     assert translated.active_power_flow == pytest.approx(0.25)
     if category == "monitored-line":
         assert translated.flow_limits.from_to == pytest.approx(1.0)
         assert translated.flow_limits.to_from == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"),
+    [
+        ("gas-cc", ThermalStandard),
+        ("thermal-multi-start", ThermalMultiStart),
+        ("hydro-dispatch", HydroDispatch),
+        ("pumped-hydro", HydroTurbine),
+        ("wind-ons", RenewableDispatch),
+        ("distpv", RenewableNonDispatch),
+        ("synchronous-condenser", SynchronousCondenser),
+    ],
+)
+@pytest.mark.parametrize("units", [0, 0.5, 2])
+def test_plexos_generator_availability_follows_units(category, target_type, units):
+    source = _build_source_system()
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    generator.category = category
+    generator.units = units
+    source.get_component(PLEXOSNode, "NODE1").units = 0 if units == 0 else 1
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    translated = result.get_component(target_type, "GEN1")
+    assert translated.available is (units > 0)
+    assert translated.bus.available is (units > 0)
+
+
+@pytest.mark.parametrize(
+    ("category", "target_type"),
+    [
+        ("gas-cc", ThermalStandard),
+        ("thermal-multi-start", ThermalMultiStart),
+        ("hydro-dispatch", HydroDispatch),
+        ("pumped-hydro", HydroTurbine),
+        ("wind-ons", RenewableDispatch),
+        ("distpv", RenewableNonDispatch),
+        ("synchronous-condenser", SynchronousCondenser),
+    ],
+)
+def test_online_generator_on_offline_bus_keeps_units_availability(category, target_type, caplog):
+    source = _build_source_system()
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    generator.category = category
+    source.get_component(PLEXOSBattery, "BAT1").units = 1
+    source.get_component(PLEXOSNode, "NODE1").units = 0
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    assert result.get_component(target_type, "GEN1").available is True
+    assert result.get_component(EnergyReservoirStorage, "BAT1").available is False
+    assert generator.units == 1
+    assert "GEN1" not in caplog.text
+    assert "BAT1" in caplog.text and "NODE1" in caplog.text
+
+
+@pytest.mark.parametrize("offline_end", [CollectionEnum.NodeFrom, CollectionEnum.NodeTo])
+def test_online_branches_on_offline_bus_are_disabled(offline_end, caplog):
+    source = _build_source_system()
+    nodes = {
+        CollectionEnum.NodeFrom: source.get_component(PLEXOSNode, "NODE1"),
+        CollectionEnum.NodeTo: PLEXOSNode(name="NODE_2", voltage=115.0),
+    }
+    source.add_component(nodes[CollectionEnum.NodeTo])
+    nodes[offline_end].units = 0
+    for branch in (
+        PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1, units=1),
+        PLEXOSTransformer(name="TRANSFORMER1", resistance=0.01, reactance=0.1, units=1),
+    ):
+        source.add_component(branch)
+        for collection, node in nodes.items():
+            source.add_supplemental_attribute(
+                branch, PLEXOSMembership(collection=collection, parent_object=branch, child_object=node)
+            )
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.translation"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    for target_type, name in ((Line, "LINE1"), (Transformer2W, "TRANSFORMER1")):
+        assert result.get_component(target_type, name).available is False
+        assert source.get_component(PLEXOSLine if target_type is Line else PLEXOSTransformer, name).units == 1
+        assert name in caplog.text
+    assert nodes[offline_end].name in caplog.text
+
+
+def test_load_on_offline_node_is_disabled():
+    source = _build_source_system()
+    node = source.get_component(PLEXOSNode, "NODE1")
+    node.units = 0
+    node.load = 10.0
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    assert result.get_component(PowerLoad, "NODE1").available is False
+
+
+def test_scenario_enabled_generator_on_offline_bus_remains_available():
+    source = _build_source_system()
+    source.get_component(PLEXOSNode, "NODE1").units = 0
+    generator = source.get_component(PLEXOSGenerator, "GEN1")
+    previous_priority = get_scenario_priority()
+    try:
+        set_scenario_priority({"Nodal Changes": 1})
+        PLEXOSParser()._process_component_properties(
+            generator,
+            [
+                {"property": "Units", "value": 0},
+                {"property": "Units", "value": 1, "scenario_name": "Nodal Changes"},
+            ],
+        )
+        assert generator.units == 1
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+        assert result.get_component(ThermalStandard, "GEN1").available is True
+    finally:
+        set_scenario_priority(previous_priority)
+
+
+def test_offline_branches_connected_to_offline_node_remain_unavailable():
+    source = _build_source_system()
+    offline_node = source.get_component(PLEXOSNode, "NODE1")
+    offline_node.units = 0
+    online_node = PLEXOSNode(name="NODE_2", voltage=115.0)
+    source.add_component(online_node)
+    line = PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1, units=0)
+    transformer = PLEXOSTransformer(name="TRANSFORMER1", resistance=0.01, reactance=0.1, units=0)
+    for branch in (line, transformer):
+        source.add_component(branch)
+        for collection, node in (
+            (CollectionEnum.NodeFrom, offline_node),
+            (CollectionEnum.NodeTo, online_node),
+        ):
+            source.add_supplemental_attribute(
+                branch,
+                PLEXOSMembership(collection=collection, parent_object=branch, child_object=node),
+            )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    bus = result.get_component(ACBus, "NODE1")
+    assert bus.available is False
+    for target_type, name in ((Line, "LINE1"), (Transformer2W, "TRANSFORMER1")):
+        translated = result.get_component(target_type, name)
+        assert translated.available is False
+        assert translated.arc.from_to == bus
 
 
 def test_plexos_to_sienna_translates_region_to_area():
@@ -858,7 +1102,8 @@ def test_plexos_hydro_natural_inflow_time_series_translates_to_inflow():
     assert result.list_time_series(reservoir, name="natural_inflow") == []
 
 
-def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
+@pytest.mark.parametrize("units", [0, 1])
+def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path, units):
     source = _build_source_system()
     source.base_power = 200.0
     node2 = PLEXOSNode(name="NODE_2", voltage=115.0)
@@ -878,6 +1123,7 @@ def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
         fixed_flow=40.0,
         min_flow=-50.0,
         max_flow=100.0,
+        units=units,
     )
     source.add_component(line)
     for collection, node_name in (
@@ -896,6 +1142,7 @@ def test_plexos_hvdc_flow_limits_translate_to_sienna_base(tmp_path):
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
 
     translated = result.get_component(TwoTerminalGenericHVDCLine, "HVDC1")
+    assert translated.available is bool(units)
     assert translated.active_power_flow == pytest.approx(0.4)
     assert translated.active_power_limits_from.min == pytest.approx(-0.5)
     assert translated.active_power_limits_from.max == pytest.approx(1.0)

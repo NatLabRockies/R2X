@@ -63,16 +63,55 @@ flowchart LR
 
 | Source class | Target class | Direct fields | Computed properties |
 | --- | --- | --- | --- |
-| `ACBus` | `PLEXOSNode` | `name`, `uuid` | `category`, `slack` flag, `load_participation`, `units`, `voltage` |
+| `ACBus` | `PLEXOSNode` | `name`, `uuid` | `ac_voltage_magnitude`, `category`, `slack` flag, `load_participation`, `units`, `voltage` |
 | `Area` | `PLEXOSRegion` | `name`, `uuid`, `category` | `ext`, `load`, `units` |
 | `LoadZone` | `PLEXOSZone` | `name`, `uuid`, `category` | `units` |
 | `Line` / `MonitoredLine` | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance`, `uuid` | `losses`, `flow_limits`, `wheeling_charges`, `units` |
 | HVDC line variants | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance` where available, `uuid` | `losses`, `flow_limits`, `units` |
-| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `resistance`/`reactance`, `uuid` | `rating`, `susceptance`, `units` |
+| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `uuid` | `resistance`/`reactance`, `rating`, `susceptance`, `units` |
 
 Three-winding transformer rules repeat the source class with different winding
 membership targets. The exporter helpers add the required PLEXOS memberships
 for nodes, lines, and transformers after rule application.
+Each winding's Units is enabled only when both the transformer and that winding
+are available.
+
+Bus base voltage is converted to kV without rounding, and bus voltage magnitude
+is exported in per unit. Missing or invalid values trigger warnings and use the
+PLEXOS defaults of 0 kV and 1 pu, respectively.
+
+Lines, transformer windings and batteries connected to an offline
+node are exported with `Units = 0`, with a warning naming the device and node.
+Otherwise, battery Units also reflects its Sienna availability.
+Generator Units is not changed based on the connected node.
+
+For two-winding tap and phase-shifting transformers, the tap ratio is written
+to `AC Tap Ratio`; the phase angle is converted from radians to degrees for
+`AC Fixed Shift Angle`. Tap ratios must be finite and positive, and phase
+angles must be finite and representable in degrees. This numeric mapping
+reverses the import mapping; electrical equivalence in PLEXOS has not been
+independently validated.
+
+PLEXOS line export does not preserve Sienna's per-end shunt conductance.
+Translation warns when a line has nonzero shunt conductance.
+
+Two-winding resistance and reactance are converted from the transformer's Sienna
+device MVA base to `plexos_mva_base` (100 MVA by default); three-winding values
+are converted from each winding's device base. Set this translation
+option to the same value as the PLEXOS transmission MVA Base in the exporter
+simulation configuration. AC line impedances are copied unchanged, so rebase
+them before export if they are not already on that base.
+The conversion retains Sienna's winding voltage-base convention; it does not
+change transformer voltage or tap settings.
+For PowerSystems.jl RAW parsing, the stored star legs have already been derived
+from the pair impedances on a common base, then expressed on their respective
+device bases. Converting those legs to the PLEXOS base preserves their pairwise sums.
+Before translation, all three winding bases must be finite and positive and
+all winding impedances must be finite. Otherwise translation raises an error
+identifying the transformer and invalid field instead of returning partial windings.
+Two-winding transformers likewise require a finite, positive `base_power` and
+finite `r` and `x`. Conversions that overflow or underflow to zero fail before
+translation for both transformer types.
 
 ## Generator Properties
 
@@ -92,6 +131,10 @@ All of the following Sienna source classes export as `PLEXOSGenerator`:
 The target PLEXOS category is assigned by the rule defaults and source family.
 This is the reverse of PLEXOS-to-Sienna category selection: Sienna's richer
 technology classes collapse into the single PLEXOS generator model.
+`Max Capacity` uses `active_power_limits.max` converted from the generator's
+per-unit base to MW when present, including when it is zero. When that limit
+is absent, it falls back to the generator rating. The separate `Rating` property
+continues to use the Sienna rating.
 
 ## Storage, Reserves, and Interfaces
 

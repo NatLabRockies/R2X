@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import types
@@ -90,6 +91,7 @@ from .getters_mappings import (
 
 FLOW_CLIP_MEMO_TEXT = "Setting fixed value of \u00b199999 to flows greater/less than \u00b1100000"
 RAMPING_THRESHOLD = 0.1  # MW/min
+_voltage_logger = logging.getLogger(__name__)
 
 
 def _source_system(context: PluginContext) -> Any:
@@ -842,7 +844,7 @@ def _attach_generator_time_series(
 
         if ts.name == "max_active_power":
             max_mw = _get_max_active_power_time_series_capacity_mw(source_gen)
-            if max_mw is not None and max_mw > 0.0:
+            if max_mw is not None:
                 data = data * max_mw
 
         if target_ts_name == "hydro_budget":
@@ -1241,10 +1243,59 @@ def get_availability(source_component: object, context: PluginContext) -> Result
 
 
 @getter
-def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float, ValueError]:
-    """Extract AC voltage magnitude from base_voltage Quantity."""
-    value = get_magnitude(source_component.base_voltage)
-    return Ok(round(float(value), 1) if value is not None else 0.0)
+def get_3w_transformer_primary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_primary))
+
+
+@getter
+def get_3w_transformer_secondary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_secondary))
+
+
+@getter
+def get_3w_transformer_tertiary_units(
+    component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[int, ValueError]:
+    return Ok(int(component.available and component.available_tertiary))
+
+
+@getter
+def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float | None, ValueError]:
+    """Get the bus base voltage in kV without rounding."""
+    voltage = source_component.base_voltage
+    if voltage is None:
+        value = None
+    elif isinstance(voltage, int | float):
+        value = float(voltage)
+    else:
+        value = float(voltage.to("kV").magnitude)
+    if value is None or not math.isfinite(value) or value <= 0:
+        _voltage_logger.warning(
+            "Bus '%s' has no valid base voltage in kV; PLEXOS will use its 0 kV default",
+            source_component.name,
+        )
+        return Ok(None)
+    return Ok(value)
+
+
+@getter
+def get_bus_voltage_magnitude_pu(
+    source_component: ACBus, context: PluginContext
+) -> Result[float | None, ValueError]:
+    """Get the bus voltage magnitude in per unit."""
+    magnitude = source_component.magnitude
+    if magnitude is None or not math.isfinite(magnitude) or magnitude < 0:
+        _voltage_logger.warning(
+            "Bus '%s' has missing or invalid voltage magnitude %s; PLEXOS will use its 1 pu default",
+            source_component.name,
+            magnitude,
+        )
+        return Ok(None)
+    return Ok(float(magnitude))
 
 
 @getter
@@ -1574,6 +1625,16 @@ def get_vsc_line_resistance(
 
 
 @getter
+def get_phase_shift_degrees(
+    component: PhaseShiftingTransformer, context: PluginContext
+) -> Result[float, ValueError]:
+    angle = math.degrees(component.α)
+    if not math.isfinite(angle):
+        return Err(ValueError(f"Invalid phase angle for transformer {component.name!r}: {component.α!r}"))
+    return Ok(angle)
+
+
+@getter
 def get_transformer_susceptance(
     source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext
 ) -> Result[float, ValueError]:
@@ -1624,6 +1685,99 @@ def get_3w_transformer_susceptance(
     if b is None:
         return Ok(0.0)
     return Ok(float(b))
+
+
+def _convert_transformer_impedance(
+    value: float | None, winding_base: float | None, context: PluginContext[Any], winding_type: str
+) -> Result[float, ValueError]:
+    target_base = getattr(context.config, "plexos_mva_base", 100.0)
+    if winding_base is None or not math.isfinite(winding_base) or winding_base <= 0:
+        return Err(ValueError(f"Invalid {winding_type}-winding transformer base power: {winding_base}"))
+    if not math.isfinite(target_base) or target_base <= 0:
+        return Err(ValueError(f"Invalid PLEXOS transmission MVA base: {target_base}"))
+    if value is None or not math.isfinite(value):
+        return Err(ValueError(f"Invalid {winding_type}-winding transformer impedance: {value}"))
+    if target_base == winding_base:
+        return Ok(value)
+
+    value_fraction, value_exponent = math.frexp(value)
+    target_fraction, target_exponent = math.frexp(target_base)
+    winding_fraction, winding_exponent = math.frexp(winding_base)
+    fraction = value_fraction * target_fraction / winding_fraction
+    exponent = value_exponent + target_exponent - winding_exponent
+    error = ValueError(
+        f"{winding_type.capitalize()}-winding transformer impedance {value!r} cannot be represented "
+        f"on {target_base!r} MVA base (winding base {winding_base!r} MVA)"
+    )
+    try:
+        converted = math.ldexp(fraction, exponent)
+    except OverflowError:
+        return Err(error)
+    if not math.isfinite(converted) or (value != 0 and converted == 0):
+        return Err(error)
+    return Ok(converted)
+
+
+def _convert_3w_impedance(
+    value: float, winding_base: float, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(value, winding_base, context, "three")
+
+
+@getter
+def get_2w_transformer_resistance(
+    source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext[Any]
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(source_component.r, source_component.base_power, context, "two")
+
+
+@getter
+def get_2w_transformer_reactance(
+    source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext[Any]
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(source_component.x, source_component.base_power, context, "two")
+
+
+@getter
+def get_3w_transformer_primary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_primary, source_component.base_power_12, context)
+
+
+@getter
+def get_3w_transformer_primary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_primary, source_component.base_power_12, context)
+
+
+@getter
+def get_3w_transformer_secondary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_secondary, source_component.base_power_23, context)
+
+
+@getter
+def get_3w_transformer_secondary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_secondary, source_component.base_power_23, context)
+
+
+@getter
+def get_3w_transformer_tertiary_resistance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.r_tertiary, source_component.base_power_13, context)
+
+
+@getter
+def get_3w_transformer_tertiary_reactance(
+    source_component: Transformer3W | PhaseShiftingTransformer3W, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_3w_impedance(source_component.x_tertiary, source_component.base_power_13, context)
 
 
 @getter
@@ -1971,19 +2125,23 @@ def get_pumped_hydro_generator_units(
 
 
 def _get_generator_capacity_mw(source_component: object) -> float | None:
+    limit = _get_minmax_value(getattr(source_component, "active_power_limits", None), "max")
+    if limit is not None:
+        if not math.isfinite(limit) or limit < 0:
+            raise ValueError(
+                f"Invalid maximum active power limit for {getattr(source_component, 'name', source_component)!r}: {limit}"
+            )
+        capacity = limit * resolve_base_power(source_component)
+        if not math.isfinite(capacity) or capacity < 0:
+            raise ValueError(
+                f"Invalid maximum capacity for {getattr(source_component, 'name', source_component)!r}: {capacity}"
+            )
+        return capacity
+
     rating = getattr(source_component, "rating", None)
     rating_value = get_magnitude(rating)
     if rating_value is not None:
         return abs(float(rating_value) * resolve_base_power(source_component))
-
-    limits = getattr(source_component, "active_power_limits", None)
-    if isinstance(limits, dict):
-        max_value = limits.get("max")
-        magnitude = get_magnitude(max_value)
-        if magnitude is None and isinstance(max_value, int | float):
-            magnitude = float(max_value)
-        if magnitude is not None:
-            return abs(float(magnitude) * resolve_base_power(source_component))
 
     try:
         value = sienna_get_max_active_power(source_component)
@@ -1997,24 +2155,20 @@ def _get_generator_capacity_mw(source_component: object) -> float | None:
 
 
 def _get_max_active_power_time_series_capacity_mw(source_component: object) -> float | None:
-    if isinstance(source_component, (ThermalStandard, ThermalMultiStart, HydroDispatch)):
-        try:
-            value = sienna_get_max_active_power(source_component)
-        except (TypeError, NotImplementedError, AttributeError, KeyError):
-            value = None
-        if value is not None:
-            return abs(float(value))
+    if isinstance(source_component, Source):
+        # Source profiles are already in MW, unlike normalized generator profiles.
+        return None
 
     return _get_generator_capacity_mw(source_component)
 
 
 @getter
 def get_max_capacity(source_component: object, context: PluginContext) -> Result[float, ValueError]:
-    """Extract maximum capacity in MW from rating, active_power_limits, or max_active_power.
-
-    When rating is available, max_capacity must match rating exactly.
-    """
-    capacity = _get_generator_capacity_mw(source_component)
+    """Extract maximum capacity in MW, preferring the active-power limit to the rating."""
+    try:
+        capacity = _get_generator_capacity_mw(source_component)
+    except ValueError as exc:
+        return Err(exc)
     if capacity is not None:
         return Ok(round(capacity, 2))
     return Err(ValueError("active_power_limits or rating missing"))
@@ -2212,6 +2366,7 @@ def get_generator_min_stable_level(
     Falls back to min_stable_level_percentage * 100 if zero.
     If fallback value exceeds max_capacity, clamp to 50% of max_capacity.
     If the original min stable level is below 10 MW, use 50% of max_capacity.
+    The final minimum is capped at the translated maximum capacity.
     """
     min_pu = _get_minmax_value(getattr(source_component, "active_power_limits", None), "min")
     min_mw = (float(min_pu) * resolve_base_power(source_component)) if min_pu is not None else 0.0
@@ -2250,6 +2405,15 @@ def get_generator_min_stable_level(
         target_mw = 0.7 * max_capacity_mw
         if not math.isclose(min_mw, target_mw, rel_tol=0.05):
             min_mw = target_mw
+
+    if max_capacity_mw is not None and min_mw > max_capacity_mw:
+        logger.warning(
+            "Generator '{}' minimum stable level {} MW exceeds maximum capacity {} MW; capping it",
+            getattr(source_component, "name", "<unknown>"),
+            min_mw,
+            max_capacity_mw,
+        )
+        min_mw = max_capacity_mw
 
     return Ok(round(min_mw, 2))
 

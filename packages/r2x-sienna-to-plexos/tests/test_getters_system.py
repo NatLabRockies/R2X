@@ -291,8 +291,12 @@ def test_attach_generator_time_series_scales_and_attaches(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("generator_type", [ThermalStandard, HydroDispatch])
+@pytest.mark.parametrize(
+    ("maximum", "base", "expected"),
+    [(1.0, 100.0, [50.0, 25.0]), (0.0, 100.0, [0.0, 0.0]), (1.0, 0.0, [0.0, 0.0])],
+)
 def test_attach_dispatchable_generator_time_series_uses_sienna_max_active_power(
-    tmp_path, monkeypatch, generator_type
+    tmp_path, monkeypatch, generator_type, maximum, base, expected
 ):
     context = make_context(tmp_path)
     context.source_system = System(name="source")
@@ -302,8 +306,8 @@ def test_attach_dispatchable_generator_time_series_uses_sienna_max_active_power(
         update={
             "name": "GEN_DISPATCHABLE",
             "rating": 1.2,
-            "base_power": 100.0,
-            "active_power_limits": MinMax(min=0.0, max=1.0),
+            "base_power": base,
+            "active_power_limits": MinMax(min=0.0, max=maximum),
         }
     )
     monkeypatch.setattr(getters, "_lookup_source_generator", lambda _ctx, _name: source_gen)
@@ -327,7 +331,7 @@ def test_attach_dispatchable_generator_time_series_uses_sienna_max_active_power(
         context, "GEN_DISPATCHABLE", PLEXOSGenerator(name="GEN_DISPATCHABLE")
     )
 
-    assert list(attached[0].data) == [50.0, 25.0]
+    assert list(attached[0].data) == expected
 
 
 def test_attach_renewable_time_series_uses_exported_capacity_once(tmp_path, monkeypatch):
@@ -337,7 +341,6 @@ def test_attach_renewable_time_series_uses_exported_capacity_once(tmp_path, monk
 
     source_gen = types.SimpleNamespace(
         name="RENEWABLE_TS",
-        active_power_limits={"max": 98.08237},
         rating=0.9808237,
         base_power=100.0,
     )
@@ -668,6 +671,7 @@ def test_attach_generator_time_series_scales_hydro_budget_to_gwh_and_replaces_ra
     source_gen = types.SimpleNamespace(
         name="HYDRO_TS",
         active_power_limits={"max": 0.5},
+        rating=1.0,
         base_power=2.0,
     )
     monkeypatch.setattr(getters, "_lookup_source_generator", lambda _ctx, _name: source_gen)

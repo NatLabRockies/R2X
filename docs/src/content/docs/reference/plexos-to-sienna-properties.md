@@ -78,14 +78,17 @@ flowchart LR
 | Source class | Target class | Direct fields | Computed properties |
 | --- | --- | --- | --- |
 | `PLEXOSZone` | `LoadZone` | `name`, `category`, `uuid` | `peak_active_power`, `peak_reactive_power` |
-| `PLEXOSNode` | `ACBus` | `name`, `uuid`, `category` | `number`, `base_voltage`, `magnitude`, `bustype`, `area`, `load_zone`, `angle`, `ext` |
+| `PLEXOSNode` | `ACBus` | `name`, `available` (`units`), `category` | `number`, `base_voltage`, `magnitude`, `bustype`, `area`, `load_zone`, `angle`, `ext` |
 | `PLEXOSRegion` | `PowerLoad` | `name`, `uuid`, `category` | `bus`, `active_power`, `reactive_power`, `max_active_power`, `max_reactive_power`, `base_power` |
 | `PLEXOSPurchaser` | `PowerLoad` | `name`, `uuid`, `category` | `bus`, `active_power`, `available`, `max_active_power`, `reactive_power`, `max_reactive_power`, `base_power` |
 | `PLEXOSRegion` | `Area` | `name`, `category` | `load_response`, `peak_active_power`, `peak_reactive_power` |
 
 Node-to-region and purchaser-to-node memberships are used by the getters to
 resolve the target bus. A node's `load` time series is renamed to the target
-load's `active_power` time series.
+load's `active_power` time series. Node `voltage` supplies bus `base_voltage`
+in kV; missing or invalid values leave it unset with a warning. Bus `magnitude`
+comes from the per-unit `ac_voltage_magnitude`, which defaults to 1; negative
+or non-finite magnitudes are left unset with a warning.
 
 ## Generator Properties
 
@@ -93,15 +96,17 @@ load's `active_power` time series.
 | --- | --- | --- |
 | `ThermalStandard` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `available`, `base_power`, `bus`, `fuel`, `must_run`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `status`, `time_at_status`, `time_limits` |
 | `ThermalMultiStart` | `name`, `uuid`, `category`, `rating` | Thermal properties plus `start_types` |
-| `HydroDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `status`, `time_at_status`, `time_limits` |
-| `HydroTurbine` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `time_limits` |
+| `HydroDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `available`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `status`, `time_at_status`, `time_limits` |
+| `HydroTurbine` | `name`, `uuid`, `category`, `rating` | `active_power`, `active_power_limits`, `available`, `base_power`, `bus`, `operation_cost`, `prime_mover_type`, `ramp_limits`, `reactive_power`, `reactive_power_limits`, `services`, `time_limits` |
 | `HydroPumpTurbine` | `name`, `uuid`, `category` | Turbine properties plus pump limits and efficiency |
-| `RenewableDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `base_power`, `bus`, `operation_cost`, `power_factor`, `prime_mover_type`, `reactive_power`, `reactive_power_limits`, `services` |
-| `RenewableNonDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `base_power`, `bus`, `power_factor`, `prime_mover_type`, `reactive_power`, `services` |
-| `SynchronousCondenser` | `name`, `uuid`, `category`, `rating` | `active_power_losses`, `base_power`, `bus`, `reactive_power`, `reactive_power_limits`, `services` |
+| `RenewableDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `available`, `base_power`, `bus`, `operation_cost`, `power_factor`, `prime_mover_type`, `reactive_power`, `reactive_power_limits`, `services` |
+| `RenewableNonDispatch` | `name`, `uuid`, `category`, `rating` | `active_power`, `available`, `base_power`, `bus`, `power_factor`, `prime_mover_type`, `reactive_power`, `services` |
+| `SynchronousCondenser` | `name`, `uuid`, `category`, `rating` | `active_power_losses`, `available`, `base_power`, `bus`, `reactive_power`, `reactive_power_limits`, `services` |
 
 Generator `category` selects the row family; see the category diagram and
 family details in [PLEXOS to Sienna](/R2X/how-to/plexos-to-sienna/).
+Generator `available` is true when its PLEXOS `units` count is greater than
+zero and false when it is zero, regardless of connected-bus availability.
 For thermal generators, `must_run` is true when the greater of `Must-Run Units`
 and `Commit` is positive. `Commit = -1` means commitment is optimized and
 does not itself require a unit to run. A positive requirement smaller than
@@ -122,11 +127,23 @@ nonzero VO&M charge is mapped because this can differ from PLEXOS.
 | Source class | Target class | Property highlights |
 | --- | --- | --- |
 | `PLEXOSReserve` | `VariableReserve` | `time_frame`, `requirement`, `reserve_type`, `direction`, `sustained_time`, `participation`, `deployment` fractions |
-| `PLEXOSLine` | `Line` / `MonitoredLine` / `TwoTerminalGenericHVDCLine` | `active_power_flow`, `ratings`, `resistance`, `reactance`, `arcs`, `flow_limits`, `losses` |
-| `PLEXOSTransformer` | `Transformer2W` / `TapTransformer` / `PhaseShiftingTransformer` | `resistance`, `reactance`, `rating`, `tap`, `control_objective`, `shunt`, `winding_group` |
+| `PLEXOSLine` | `Line` / `MonitoredLine` / `TwoTerminalGenericHVDCLine` | `active_power_flow`, `available`, `ratings`, `resistance`, `reactance`, `arcs`, `flow_limits`, `losses` |
+| `PLEXOSTransformer` | `Transformer2W` / `TapTransformer` / `PhaseShiftingTransformer` | `available`, `resistance`, `reactance`, `rating`, `tap`, `control_objective`, `shunt`, `winding_group` |
 | `PLEXOSInterface` | `TransmissionInterface` | `flow_limits`, `availability`, `direction` mapping |
 | `PLEXOSBattery` | `EnergyReservoirStorage` | `power_limits`, `efficiency`, `SOC`, `storage` capacity/target, `technology`, `bus`, `services` |
 | `PLEXOSStorage` | `HydroReservoir` | `initial_level`, `storage_level_limits`, `operation_cost`, `services` |
+
+Line, transformer, battery and load availability is also constrained
+by their connected buses. If an otherwise available device is connected to an
+unavailable bus, translation marks it unavailable and logs a warning identifying
+the device and bus. This applies to the values resolved by the PLEXOS parser for
+the selected model and scenarios; it does not validate every possible scenario
+or time-varying Units profile.
+
+PLEXOS line resistance is series resistance, not shunt conductance. Because the
+PLEXOS line model does not provide per-end shunt conductance, translated lines
+use zero for both ends and translation warns once. Nonzero source shunts cannot
+be reconstructed from the XML.
 
 Energy-type reservoirs use PLEXOS `Initial Volume / Max Volume` as their
 initial-level fraction, while storage limits are converted from GWh to MWh.

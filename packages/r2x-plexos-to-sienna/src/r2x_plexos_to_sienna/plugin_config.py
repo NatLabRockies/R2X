@@ -14,6 +14,12 @@ class PlexosToSiennaConfig(PluginConfig):
         default=("r2x_plexos.models", "r2x_sienna.models"),
         description="Modules used to resolve PLEXOS sources and Sienna targets.",
     )
+    fallback_base_voltage_kv: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Explicit base voltage in kV for nodes without a valid PLEXOS Voltage.",
+    )
     technology_mapping: Annotated[
         dict[str, dict[str, str]] | None,
         Field(

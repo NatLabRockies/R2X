@@ -93,7 +93,7 @@ def test_getters_with_missing_data(tmp_path):
         time_at_status=1_000,
     )
     context.source_system.add_component(gen)
-    assert getters.get_max_capacity(gen, context).unwrap() == 20000.0
+    assert getters.get_max_capacity(gen, context).unwrap() == 100.0
 
     plexos_gen = PLEXOSGenerator(name="G2")
     context.target_system.add_component(plexos_gen)
@@ -518,7 +518,57 @@ def test_get_max_capacity_with_limits(context):
     assert getters.get_max_capacity(gen, context).unwrap() == 1000.0
 
 
-def test_get_max_capacity_matches_rating_for_small_values(context):
+@pytest.mark.parametrize(
+    "generator_type",
+    [
+        "ThermalStandard",
+        "ThermalMultiStart",
+        "HydroDispatch",
+        "HydroEnergyReservoir",
+        "HydroTurbine",
+        "HydroPumpTurbine",
+    ],
+)
+def test_get_max_capacity_uses_active_limit_for_generator_families(context, generator_type):
+    import r2x_sienna.models as models
+
+    generator = (
+        getattr(models, generator_type)
+        .example()
+        .model_copy(
+            update={"rating": 1.2, "base_power": 100.0, "active_power_limits": MinMax(min=0.0, max=0.8)}
+        )
+    )
+    assert getters.get_max_capacity(generator, context).unwrap() == 80.0
+    assert getters.get_generator_rating(generator, context).unwrap() == 120.0
+
+
+@pytest.mark.parametrize("generator_type", ["RenewableDispatch", "RenewableNonDispatch"])
+def test_get_max_capacity_falls_back_to_rating_when_no_active_limit(context, generator_type):
+    import r2x_sienna.models as models
+
+    generator = (
+        getattr(models, generator_type).example().model_copy(update={"rating": 1.2, "base_power": 100.0})
+    )
+    assert getters.get_max_capacity(generator, context).unwrap() == 120.0
+
+
+@pytest.mark.parametrize("maximum", [-0.5, float("nan"), float("inf")])
+def test_get_max_capacity_rejects_invalid_active_limit(context, maximum):
+    generator = ThermalStandard.example().model_copy(
+        update={"rating": 1.2, "base_power": 100.0, "active_power_limits": MinMax(min=0.0, max=maximum)}
+    )
+    assert getters.get_max_capacity(generator, context).is_err()
+
+
+def test_get_max_capacity_rejects_invalid_base_power(context):
+    generator = ThermalStandard.example().model_copy(
+        update={"base_power": float("inf"), "active_power_limits": MinMax(min=0.0, max=0.8)}
+    )
+    assert getters.get_max_capacity(generator, context).is_err()
+
+
+def test_get_max_capacity_prefers_active_limit_over_rating(context):
     gen = ThermalStandard(
         name="GEN_SMALL",
         bus=ACBus(name="N1", base_voltage=115.0, number=1),
@@ -549,7 +599,7 @@ def test_get_max_capacity_matches_rating_for_small_values(context):
         ),
     )
     assert getters.get_generator_rating(gen, context).unwrap() == 7.1
-    assert getters.get_max_capacity(gen, context).unwrap() == 7.1
+    assert getters.get_max_capacity(gen, context).unwrap() == 999.0
 
 
 def test_get_storage_charge_discharge_efficiency_valid(context):

@@ -12,6 +12,7 @@
       "category": "get_node_category",
       "units": "get_availability",
       "voltage": "get_voltage_kv",
+      "ac_voltage_magnitude": "get_bus_voltage_magnitude_pu",
       "is_slack_bus": "is_slack_bus",
       "load_participation_factor": "get_load_participation_factor"
     },
@@ -205,11 +206,11 @@
     "field_map": {
       "name": "name",
       "uuid": "uuid",
-      "category": "category",
-      "resistance": "r",
-      "reactance": "x"
+      "category": "category"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
       "rating": "get_transformer_rating",
       "susceptance": "get_transformer_susceptance"
@@ -226,12 +227,13 @@
     },
     "field_map": {
       "name": "name",
-      "reactance": "x",
-      "resistance": "r",
       "uuid": "uuid",
-      "category": "category"
+      "category": "category",
+      "ac_tap_ratio": "tap"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
       "rating": "get_transformer_rating",
       "susceptance": "get_transformer_susceptance"
@@ -250,11 +252,13 @@
       "name": "name",
       "uuid": "uuid",
       "category": "category",
-      "reactance": "x",
-      "resistance": "r"
+      "ac_tap_ratio": "tap"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
+      "ac_fixed_shift_angle": "get_phase_shift_degrees",
       "rating": "get_transformer_rating",
       "susceptance": "get_transformer_susceptance"
     },
@@ -268,12 +272,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_primary",
-      "resistance": "r_primary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_primary_reactance",
+      "resistance": "get_3w_transformer_primary_resistance",
+      "units": "get_3w_transformer_primary_units",
       "name": "get_3w_transformer_primary_name",
       "uuid": "get_3w_transformer_primary_uuid",
       "rating": "get_3w_transformer_primary_rating",
@@ -289,12 +291,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_secondary",
-      "resistance": "r_secondary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_secondary_reactance",
+      "resistance": "get_3w_transformer_secondary_resistance",
+      "units": "get_3w_transformer_secondary_units",
       "name": "get_3w_transformer_secondary_name",
       "uuid": "get_3w_transformer_secondary_uuid",
       "rating": "get_3w_transformer_secondary_rating",
@@ -310,12 +310,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_tertiary",
-      "resistance": "r_tertiary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_tertiary_reactance",
+      "resistance": "get_3w_transformer_tertiary_resistance",
+      "units": "get_3w_transformer_tertiary_units",
       "name": "get_3w_transformer_tertiary_name",
       "uuid": "get_3w_transformer_tertiary_uuid",
       "rating": "get_3w_transformer_tertiary_rating",
@@ -331,12 +329,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_primary",
-      "resistance": "r_primary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_primary_reactance",
+      "resistance": "get_3w_transformer_primary_resistance",
+      "units": "get_3w_transformer_primary_units",
       "name": "get_3w_transformer_primary_name",
       "uuid": "get_3w_transformer_primary_uuid",
       "rating": "get_3w_transformer_primary_rating",
@@ -352,12 +348,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_secondary",
-      "resistance": "r_secondary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_secondary_reactance",
+      "resistance": "get_3w_transformer_secondary_resistance",
+      "units": "get_3w_transformer_secondary_units",
       "name": "get_3w_transformer_secondary_name",
       "uuid": "get_3w_transformer_secondary_uuid",
       "rating": "get_3w_transformer_secondary_rating",
@@ -373,12 +367,10 @@
       "units": 1,
       "susceptance": 0.0
     },
-    "field_map": {
-      "reactance": "x_tertiary",
-      "resistance": "r_tertiary"
-    },
     "getters": {
-      "units": "get_availability",
+      "reactance": "get_3w_transformer_tertiary_reactance",
+      "resistance": "get_3w_transformer_tertiary_resistance",
+      "units": "get_3w_transformer_tertiary_units",
       "name": "get_3w_transformer_tertiary_name",
       "uuid": "get_3w_transformer_tertiary_uuid",
       "rating": "get_3w_transformer_tertiary_rating",
@@ -702,6 +694,7 @@
     },
     "getters": {
       "category": "get_generator_category",
+      "units": "get_availability",
       "capacity": "get_battery_capacity",
       "charge_efficiency": "get_battery_charge_efficiency",
       "discharge_efficiency": "get_battery_discharge_efficiency",
