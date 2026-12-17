@@ -60,6 +60,7 @@ from .constants import (
     _PRIME_MOVER_KEYWORDS,
     P2S_DISTRIBUTED_NODE_LOADS_KEY,
     P2S_NODE_NUMBER_CACHE_KEY,
+    P2S_SYNTHETIC_SCALAR_LOADS_KEY,
     P2S_TS_PENDING_CACHE_KEY,
     PLEXOS_NUMBER_BASE,
 )
@@ -747,7 +748,7 @@ def normalize_reserve_requirement_time_series(context: PluginContext) -> None:
 
 
 def attach_constant_load_time_series(context: PluginContext) -> None:
-    """Represent scalar source demand on existing load timelines."""
+    """Represent scalar source demand on available load timelines."""
     system = context.target_system
     if context.source_system is None or system is None:
         return
@@ -764,6 +765,8 @@ def attach_constant_load_time_series(context: PluginContext) -> None:
             for metadata in context.source_system.list_time_series_metadata(source)
         ):
             profiled_loads.update(load.name for load in targets)
+    synthetic_scalar_loads = context.metadata.get(P2S_SYNTHETIC_SCALAR_LOADS_KEY, {})
+    scalar_loads.update((load.name, load) for load in synthetic_scalar_loads.values())
     loads = [load for name, load in scalar_loads.items() if name not in profiled_loads]
     if not loads:
         return
@@ -879,6 +882,7 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         if load is None:
             missing += 1
             continue
+        is_synthetic_load = False
         if _has_node_load(source_system, node):
             share_load_name = f"{region.name}_{node.name}_region_load"
             if existing_load_names is None:
@@ -895,6 +899,7 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
             )
             target_system.add_component(load)
             existing_load_names.add(share_load_name)
+            is_synthetic_load = True
         base_power = get_magnitude(load.base_power)
         if base_power is None or base_power <= 0.0:
             raise ValueError(f"Distributed load '{name}' requires a positive base power")
@@ -904,6 +909,8 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         load.max_active_power = ActivePower(scalar_pu, "MW")
         shares.append((load, share, base_power))
         distributed.add(name)
+        if is_synthetic_load and scalar_mw != 0.0:
+            context.metadata.setdefault(P2S_SYNTHETIC_SCALAR_LOADS_KEY, {})[load.uuid] = load
 
     for profile, features in profiles:
         if not isinstance(profile, SingleTimeSeries):

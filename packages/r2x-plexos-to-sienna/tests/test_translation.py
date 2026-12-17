@@ -776,6 +776,53 @@ def test_multi_node_region_load_is_added_alongside_node_fixed_load(fixed_values)
     )
 
 
+def test_scalar_region_share_gets_constant_profile_with_node_fixed_load():
+    source = _build_source_system()
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    region.load = 200.0
+    first_node = source.get_component(PLEXOSNode, "NODE1")
+    first_node.load_participation_factor = 0.5
+    second_node = PLEXOSNode(name="NODE2", voltage=115.0, load_participation_factor=0.5)
+    source.add_component(second_node)
+    membership = PLEXOSMembership(
+        collection=CollectionEnum.Region,
+        parent_object=second_node,
+        child_object=region,
+    )
+    source.add_supplemental_attribute(region, membership)
+    source.add_supplemental_attribute(second_node, membership)
+    source.add_time_series(
+        SingleTimeSeries(
+            name="fixed_load",
+            data=np.array([10.0, 20.0]),
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2026, 1, 1),
+        ),
+        first_node,
+    )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    loads = list(result.get_components(PowerLoad))
+    node_loads = {load.name: load for load in loads if load.name in {"NODE1", "NODE2"}}
+    region_share_loads = [load for load in loads if load.name not in {"NODE1", "NODE2"}]
+    assert len(region_share_loads) == 1
+    region_share = region_share_loads[0]
+    assert region_share.bus.name == "NODE1"
+
+    def profile_mw(load):
+        profile = result.get_time_series(load, name="max_active_power")
+        return profile.data * load.max_active_power.magnitude * 100.0
+
+    np.testing.assert_allclose(profile_mw(node_loads["NODE1"]), [10.0, 20.0])
+    np.testing.assert_allclose(profile_mw(node_loads["NODE2"]), [100.0, 100.0])
+    np.testing.assert_allclose(profile_mw(region_share), [100.0, 100.0])
+    np.testing.assert_allclose(
+        profile_mw(node_loads["NODE1"]) + profile_mw(node_loads["NODE2"]) + profile_mw(region_share),
+        [210.0, 220.0],
+    )
+
+
 def test_multi_node_node_scalar_demand_without_region_demand():
     source = _build_source_system()
     region = source.get_component(PLEXOSRegion, "REGION1")

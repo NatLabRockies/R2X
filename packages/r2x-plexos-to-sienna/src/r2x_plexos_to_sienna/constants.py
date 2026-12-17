@@ -30,6 +30,7 @@ PLEXOS_NUMBER_BASE = 100100
 P2S_TS_PENDING_CACHE_KEY = "p2s_pending_ts"
 P2S_NODE_NUMBER_CACHE_KEY = "p2s_node_number_state"
 P2S_DISTRIBUTED_NODE_LOADS_KEY = "p2s_distributed_node_loads"
+P2S_SYNTHETIC_SCALAR_LOADS_KEY = "p2s_synthetic_scalar_loads"
 NATURAL_UNITS: UnitSystem = UnitSystem.NATURAL_UNITS
 # PowerSystems.jl INFINITE_TIME, in hours.
 PSY_INFINITE_TIME = 1e4
