@@ -1284,7 +1284,7 @@ def test_generator_reserve_interface_and_battery_memberships(context, monkeypatc
     assert any(m.collection == CollectionEnum.Lines for m in interface_memberships)
 
 
-def test_ensure_reserve_time_series_scales_sequence_data(context, monkeypatch):
+def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch):
     source_reserve = VariableReserve(
         name="RES_SEQ",
         reserve_type=ReserveType.SPINNING,
@@ -1318,18 +1318,17 @@ def test_ensure_reserve_time_series_scales_sequence_data(context, monkeypatch):
     context.target_system.add_time_series = lambda ts, reserve, **features: added.append(
         (ts, reserve, features)
     )
-
     getters_utils.ensure_reserve_time_series(context)
 
     assert len(added) == 1
     ts, reserve, features = added[0]
     assert reserve.name == "RES_SEQ"
     assert ts.name == "min_provision"
-    assert ts.data == [100.0, 50.0]
+    assert ts.data == [1.0, 0.5]
     assert features == {"scenario": "base"}
 
 
-def test_ensure_reserve_time_series_replaces_unscaled_target_series(context, monkeypatch):
+def test_ensure_reserve_time_series_replaces_incorrect_target_series(context, monkeypatch):
     source_reserve = VariableReserve(
         name="RES_EXISTS",
         reserve_type=ReserveType.SPINNING,
@@ -1360,7 +1359,7 @@ def test_ensure_reserve_time_series_replaces_unscaled_target_series(context, mon
     added = []
     removed = []
     context.source_system.base_power = 100.0
-    existing_ts = types.SimpleNamespace(name="min_provision", data=[1.0])
+    existing_ts = types.SimpleNamespace(name="min_provision", data=[100.0])
     context.target_system.has_time_series = lambda _component, name=None, **_kwargs: (
         name
         in {
@@ -1378,7 +1377,7 @@ def test_ensure_reserve_time_series_replaces_unscaled_target_series(context, mon
     assert len(added) == 1
     args, kwargs = added[0]
     assert args[0].name == "min_provision"
-    assert args[0].data == [100.0]
+    assert args[0].data == [1.0]
     assert kwargs == {}
 
 
@@ -1427,7 +1426,7 @@ def test_ensure_reserve_time_series_collapses_requirement_variants_to_min_provis
     ts, reserve, features = added[0]
     assert reserve.name == "RES_VARIANTS"
     assert ts.name == "min_provision"
-    assert ts.data == [100.0]
+    assert ts.data == [1.0]
     assert features == {"scenario": "base"}
 
 

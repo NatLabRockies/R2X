@@ -148,3 +148,7 @@ continues to use the Sienna rating.
 Time-series and membership helpers are part of the property translation
 workflow. They attach generator profiles and create the PLEXOS relationships
 that cannot be represented by scalar field maps alone.
+
+Reserve requirement time series are exported to `min_provision` in MW without
+applying the system base or the reserve's scalar requirement; the source profile
+is copied unchanged.

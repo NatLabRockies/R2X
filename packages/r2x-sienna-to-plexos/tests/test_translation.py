@@ -992,26 +992,31 @@ def test_sienna_to_plexos_translates_reserve():
     assert any(r.name == "SPIN1" for r in reserves)
 
 
-def test_sienna_to_plexos_translates_reserve_requirement_time_series():
+@pytest.mark.parametrize("base_power", [100.0, 200.0])
+def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power):
     source = _build_source_system()
-    source.base_power = 100.0
+    source.base_power = base_power
     reserve = next(item for item in source.get_components(VariableReserve) if item.name == "SPIN1")
     source.add_time_series(
         SingleTimeSeries.from_array(
-            data=[0.1, 0.2],
+            data=[41.62985931627029, 39.24239827566818],
             name="requirement",
             resolution=timedelta(hours=1),
             initial_timestamp=datetime(2023, 1, 1),
         ),
         reserve,
     )
+    source_values_before = source.get_time_series(reserve, name="requirement").data.copy()
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
     target_reserve = next(item for item in result.get_components(PLEXOSReserve) if item.name == "SPIN1")
     time_series = result.list_time_series(target_reserve, name="min_provision")
 
     assert len(time_series) == 1
-    assert [float(value) for value in time_series[0].data] == [10.0, 20.0]
+    assert list(time_series[0].data) == pytest.approx([41.62985931627029, 39.24239827566818])
+    assert time_series[0].normalization is None
+    source_series = source.get_time_series(reserve, name="requirement")
+    assert list(source_series.data) == pytest.approx(source_values_before)
     assert [meta.name for meta in result.time_series.list_time_series_metadata(target_reserve)] == [
         "min_provision"
     ]
