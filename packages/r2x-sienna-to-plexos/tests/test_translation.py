@@ -710,6 +710,17 @@ def test_sienna_to_plexos_preserves_bus_voltage(base_voltage, magnitude, expecte
     assert node.ac_voltage_magnitude == pytest.approx(magnitude)
 
 
+@pytest.mark.parametrize("base_voltage", [115, 15.75])
+def test_sienna_to_plexos_preserves_unvalidated_numeric_base_voltage(base_voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    bus = ACBus(name="BUS", number=1, base_voltage=115.0).model_copy(update={"base_voltage": base_voltage})
+    source.add_component(bus)
+
+    result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+    assert result.get_component(PLEXOSNode, "BUS").voltage == pytest.approx(base_voltage)
+
+
 @pytest.mark.parametrize("magnitude", [None, float("nan"), float("inf"), -0.1])
 def test_sienna_to_plexos_warns_when_bus_magnitude_cannot_be_exported(magnitude, caplog):
     source = System(name="source", auto_add_composed_components=True)
@@ -724,10 +735,11 @@ def test_sienna_to_plexos_warns_when_bus_magnitude_cannot_be_exported(magnitude,
     assert any("BUS" in record.message and "magnitude" in record.message for record in caplog.records)
 
 
-@pytest.mark.parametrize("base_voltage", [None, 0.0, float("inf")])
+@pytest.mark.parametrize("base_voltage", [None, 0.0, -1.0, float("inf"), float("nan")])
 def test_sienna_to_plexos_warns_when_bus_base_voltage_is_missing(base_voltage, caplog):
     source = System(name="source", auto_add_composed_components=True)
-    source.add_component(ACBus(name="BUS", number=1, base_voltage=base_voltage, magnitude=1.02))
+    bus = ACBus(name="BUS", number=1, base_voltage=115.0, magnitude=1.02)
+    source.add_component(bus.model_copy(update={"base_voltage": base_voltage}))
 
     with caplog.at_level(logging.WARNING, logger="r2x_sienna_to_plexos.getters"):
         result = sienna_to_plexos(source, config=SiennaToPlexosConfig())

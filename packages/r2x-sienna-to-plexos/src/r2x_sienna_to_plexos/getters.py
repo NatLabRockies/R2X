@@ -1267,7 +1267,12 @@ def get_3w_transformer_tertiary_units(
 def get_voltage_kv(source_component: ACBus, context: PluginContext) -> Result[float | None, ValueError]:
     """Get the bus base voltage in kV without rounding."""
     voltage = source_component.base_voltage
-    value = float(voltage.to("kV").magnitude) if voltage is not None else None
+    if voltage is None:
+        value = None
+    elif isinstance(voltage, int | float):
+        value = float(voltage)
+    else:
+        value = float(voltage.to("kV").magnitude)
     if value is None or not math.isfinite(value) or value <= 0:
         _voltage_logger.warning(
             "Bus '%s' has no valid base voltage in kV; PLEXOS will use its 0 kV default",
