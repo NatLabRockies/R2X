@@ -1284,7 +1284,8 @@ def test_generator_reserve_interface_and_battery_memberships(context, monkeypatc
     assert any(m.collection == CollectionEnum.Lines for m in interface_memberships)
 
 
-def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch):
+@pytest.mark.parametrize("normalized", [False, True])
+def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch, normalized):
     source_reserve = VariableReserve(
         name="RES_SEQ",
         reserve_type=ReserveType.SPINNING,
@@ -1297,7 +1298,11 @@ def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch
     context.source_system.add_component(source_reserve)
     context.target_system.add_component(target_reserve)
 
-    metadata = types.SimpleNamespace(name="requirement", features={"scenario": "base"})
+    metadata = types.SimpleNamespace(
+        name="requirement",
+        features={"scenario": "base"},
+        normalization=object() if normalized else None,
+    )
     source_ts = types.SimpleNamespace(name="requirement", data=[1.0, 0.5], features={"scenario": "base"})
 
     context.source_system.base_power = "not-a-number"
@@ -1318,6 +1323,8 @@ def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch
     context.target_system.add_time_series = lambda ts, reserve, **features: added.append(
         (ts, reserve, features)
     )
+    warnings = []
+    monkeypatch.setattr(getters_utils.logger, "warning", lambda *args: warnings.append(args))
 
     getters_utils.ensure_reserve_time_series(context)
 
@@ -1327,6 +1334,7 @@ def test_ensure_reserve_time_series_preserves_sequence_data(context, monkeypatch
     assert ts.name == "min_provision"
     assert ts.data == [1.0, 0.5]
     assert features == {"scenario": "base"}
+    assert len(warnings) == int(normalized)
 
 
 def test_ensure_reserve_time_series_replaces_incorrect_target_series(context, monkeypatch):

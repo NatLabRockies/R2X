@@ -14,7 +14,6 @@ import r2x_sienna_to_plexos.translation as translation_module
 from infrasys import SingleTimeSeries
 from infrasys.cost_curves import FuelCurve, UnitSystem
 from infrasys.function_data import LinearFunctionData, PiecewiseStepData
-from infrasys.normalization import NormalizationByValue, NormalizationMax
 from infrasys.value_curves import IncrementalCurve, InputOutputCurve
 from plexosdb import CollectionEnum
 from r2x_plexos.models import (
@@ -994,12 +993,7 @@ def test_sienna_to_plexos_translates_reserve():
 
 
 @pytest.mark.parametrize("base_power", [100.0, 200.0])
-@pytest.mark.parametrize(
-    "normalization",
-    [None, NormalizationByValue(value=50.0), NormalizationMax()],
-    ids=["unnormalized", "by-value", "by-max"],
-)
-def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power, normalization):
+def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power):
     source = _build_source_system()
     source.base_power = base_power
     reserve = next(item for item in source.get_components(VariableReserve) if item.name == "SPIN1")
@@ -1009,10 +1003,10 @@ def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power,
             name="requirement",
             resolution=timedelta(hours=1),
             initial_timestamp=datetime(2023, 1, 1),
-            normalization=normalization,
         ),
         reserve,
     )
+    source_values_before = source.get_time_series(reserve, name="requirement").data.copy()
 
     result = sienna_to_plexos(source, config=SiennaToPlexosConfig())
     target_reserve = next(item for item in result.get_components(PLEXOSReserve) if item.name == "SPIN1")
@@ -1021,6 +1015,8 @@ def test_sienna_to_plexos_translates_reserve_requirement_time_series(base_power,
     assert len(time_series) == 1
     assert list(time_series[0].data) == pytest.approx([41.62985931627029, 39.24239827566818])
     assert time_series[0].normalization is None
+    source_series = source.get_time_series(reserve, name="requirement")
+    assert list(source_series.data) == pytest.approx(source_values_before)
     assert [meta.name for meta in result.time_series.list_time_series_metadata(target_reserve)] == [
         "min_provision"
     ]

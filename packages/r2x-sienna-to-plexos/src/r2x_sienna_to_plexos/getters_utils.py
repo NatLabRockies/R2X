@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from infrasys.cost_curves import CostCurve, FuelCurve
 from infrasys.function_data import LinearFunctionData, PiecewiseLinearData, QuadraticFunctionData, XYCoords
-from infrasys.normalization import NormalizationByValue, NormalizationMax
 from infrasys.value_curves import AverageRateCurve, IncrementalCurve, InputOutputCurve
 from loguru import logger
 from plexosdb import CollectionEnum
@@ -1092,16 +1091,12 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
             ts_copy_any = deepcopy(typed_source_ts)
             ts_copy_any.name = ts_name
 
-            if ts_name == "min_provision":
-                normalization = getattr(ts_copy_any, "normalization", None)
-                if isinstance(normalization, NormalizationByValue):
-                    ts_copy_any.data = np.asarray(ts_copy_any.data) * normalization.value
-                    ts_copy_any.normalization = None
-                elif isinstance(normalization, NormalizationMax):
-                    if normalization.max_value is None:
-                        raise ValueError(f"Reserve {reserve.name} has no normalization maximum")
-                    ts_copy_any.data = np.asarray(ts_copy_any.data) * normalization.max_value
-                    ts_copy_any.normalization = None
+            if ts_name == "min_provision" and getattr(metadata, "normalization", None) is not None:
+                logger.warning(
+                    "Reserve {} has a normalized requirement series; exporting stored values without "
+                    "converting them to MW.",
+                    reserve.name,
+                )
 
             seen_key = (reserve.name, ts_name, type(typed_source_ts), _freeze_features(features))
             if seen_key in seen:
