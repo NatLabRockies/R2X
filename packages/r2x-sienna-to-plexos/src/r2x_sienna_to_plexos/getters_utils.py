@@ -1091,13 +1091,6 @@ def ensure_reserve_time_series(context: PluginContext) -> None:
             ts_copy_any = deepcopy(typed_source_ts)
             ts_copy_any.name = ts_name
 
-            if ts_name == "min_provision" and getattr(metadata, "normalization", None) is not None:
-                logger.warning(
-                    "Reserve {} has a normalized requirement series; exporting stored values without "
-                    "converting them to MW.",
-                    reserve.name,
-                )
-
             seen_key = (reserve.name, ts_name, type(typed_source_ts), _freeze_features(features))
             if seen_key in seen:
                 continue
