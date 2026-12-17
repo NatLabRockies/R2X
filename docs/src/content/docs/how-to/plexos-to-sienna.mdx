@@ -59,6 +59,12 @@ For a runnable exercise without external model data, start with the
 
 ## Run the translation
 
+Each node needs a positive PLEXOS `Voltage` in kV. If it is missing, translation
+fails unless `PlexosToSiennaConfig(fallback_base_voltage_kv=115.0)` is provided
+with a suitable value. The fallback applies only to invalid or missing voltages
+and logs each affected node. A single fallback may be unsuitable for a network
+with multiple voltage levels; voltage magnitude in per unit is unchanged.
+
 Start a fresh Python console for this workflow. Replace the model paths and years
 with your input data before entering the session below. A successful run writes
 the target model and time-series files to the configured results directory.

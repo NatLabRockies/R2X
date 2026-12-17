@@ -166,33 +166,66 @@ def test_plexos_to_sienna_translates_node_to_bus():
         (345.0, 1.03, 345.0, 1.03),
         (115.0, None, 115.0, 1.0),
         (115.0, 0.0, 115.0, 0.0),
-        (0.0, 1.03, None, 1.03),
-        (float("inf"), 1.03, None, 1.03),
     ],
 )
-def test_plexos_node_voltage_units(voltage, magnitude, expected_base, expected_magnitude, caplog):
+def test_plexos_node_voltage_units(voltage, magnitude, expected_base, expected_magnitude):
     kwargs = {"name": "NODE", "voltage": voltage}
     if magnitude is not None:
         kwargs["ac_voltage_magnitude"] = magnitude
     source = System(name="source", auto_add_composed_components=True)
     source.add_component(PLEXOSNode(**kwargs))
 
-    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.getters"):
-        result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig(fallback_base_voltage_kv=230.0))
 
     bus = result.get_component(ACBus, "NODE")
     assert bus.magnitude == pytest.approx(expected_magnitude)
-    if expected_base is None:
-        assert bus.base_voltage is None
-        assert any(
-            record.name == "r2x_plexos_to_sienna.getters"
-            and record.levelno == logging.WARNING
-            and "NODE" in record.message
-            and "base voltage" in record.message
-            for record in caplog.records
+    assert bus.base_voltage.magnitude == pytest.approx(expected_base)
+
+
+@pytest.mark.parametrize("voltage", [0.0, float("inf")])
+def test_plexos_node_missing_base_voltage_requires_explicit_fallback(voltage):
+    source = System(name="source", auto_add_composed_components=True)
+    source.add_component(PLEXOSNode(name="NODE", voltage=voltage))
+
+    with pytest.raises(ValueError, match=r"NODE.*fallback_base_voltage_kv"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+
+@pytest.mark.parametrize("fallback", [0.0, -1.0, float("inf"), float("nan")])
+def test_invalid_base_voltage_fallback_is_rejected(fallback):
+    with pytest.raises(ValueError):
+        PlexosToSiennaConfig(fallback_base_voltage_kv=fallback)
+
+
+@pytest.mark.parametrize("first_voltage", [0.0, 115.0])
+def test_line_nodes_use_explicit_base_voltage_fallback(first_voltage, caplog):
+    source = System(name="source", auto_add_composed_components=True)
+    nodes = (
+        PLEXOSNode(name="NODE1", voltage=first_voltage),
+        PLEXOSNode(name="NODE2", voltage=0.0, ac_voltage_magnitude=1.03),
+    )
+    line = PLEXOSLine(name="LINE1", resistance=0.01, reactance=0.1)
+    for node in nodes:
+        source.add_component(node)
+    source.add_component(line)
+    for collection, node in zip((CollectionEnum.NodeFrom, CollectionEnum.NodeTo), nodes, strict=True):
+        source.add_supplemental_attribute(
+            line, PLEXOSMembership(collection=collection, parent_object=line, child_object=node)
         )
-    else:
-        assert bus.base_voltage.magnitude == pytest.approx(expected_base)
+
+    missing_node = "NODE1" if first_voltage == 0.0 else "NODE2"
+    with pytest.raises(ValueError, match=rf"{missing_node}.*fallback_base_voltage_kv"):
+        plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    with caplog.at_level(logging.WARNING, logger="r2x_plexos_to_sienna.utils"):
+        result = plexos_to_sienna(source, config=PlexosToSiennaConfig(fallback_base_voltage_kv=115.0))
+
+    branch = result.get_component(Line, "LINE1")
+    assert branch.arc.from_to.base_voltage.magnitude == 115.0
+    assert branch.arc.to_from.base_voltage.magnitude == 115.0
+    assert result.get_component(ACBus, "NODE2").magnitude == pytest.approx(1.03)
+    assert "NODE2" in caplog.text and "115.0 kV" in caplog.text
+    assert ("NODE1" in caplog.text) is (first_voltage == 0.0)
 
 
 @pytest.mark.parametrize("magnitude", [-0.1, float("nan"), float("inf"), float("-inf")])

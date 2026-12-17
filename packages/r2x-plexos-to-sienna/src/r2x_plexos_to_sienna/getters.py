@@ -73,6 +73,7 @@ from .utils import (
     _get_target_system_base_power,
     _get_transformer_base_power,
     _get_trf_phase_angle_radians,
+    _resolve_base_voltage,
     _sync_time_series_for_source,
     _to_per_unit_power,
 )
@@ -311,13 +312,9 @@ def get_node_zone(component: PLEXOSNode, context: PluginContext) -> Result[Any, 
 
 
 @getter
-def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float | None, Any]:
-    """Get the node's base voltage in kV, or leave it unset if unavailable."""
-    voltage = component.voltage
-    if not math.isfinite(voltage) or voltage <= 0:
-        _voltage_logger.warning("Node '%s' has no valid base voltage in kV; leaving it unset", component.name)
-        return Ok(None)
-    return Ok(float(voltage))
+def get_base_voltage(component: PLEXOSNode, context: PluginContext) -> Result[float, ValueError]:
+    """Get the node's base voltage in kV, using an explicit fallback if needed."""
+    return _resolve_base_voltage(component, context)
 
 
 @getter

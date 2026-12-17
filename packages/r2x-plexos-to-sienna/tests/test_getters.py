@@ -151,7 +151,8 @@ def test_get_base_voltage_all_branches(node_context):
     assert result.value == 5.0
     node = PLEXOSNode(name="NODE", voltage=0.0, ac_voltage_magnitude=1.03)
     result = get_base_voltage(node, node_context)
-    assert result.value is None
+    assert result.is_err()
+    assert "fallback_base_voltage_kv" in str(result.err())
 
 
 def test_get_node_area_and_zone_membership():

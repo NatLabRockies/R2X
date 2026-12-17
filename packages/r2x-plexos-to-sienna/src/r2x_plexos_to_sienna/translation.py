@@ -23,6 +23,7 @@ from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
 from r2x_plexos_to_sienna.utils import (
     _classify_generator_category_with_fallback,
     _first_numeric,
+    _resolve_base_voltage,
     _sync_time_series_for_source,
     attach_constant_load_time_series,
     link_hydro_reservoir_turbines,
@@ -73,6 +74,9 @@ def plexos_to_sienna(system: System, config: PlexosToSiennaConfig) -> System:
     context.rules = tuple(rules)
 
     assert context.source_system is not None, "source_system must be set"
+    if config.fallback_base_voltage_kv is None:
+        for node in context.source_system.get_components(PLEXOSNode):
+            _resolve_base_voltage(node, context).unwrap_or_raise(exc_type=ValueError)
     tmp_ts_dir = context.source_system.get_time_series_directory()
     context.source_system.convert_storage(
         time_series_directory=tmp_ts_dir,
