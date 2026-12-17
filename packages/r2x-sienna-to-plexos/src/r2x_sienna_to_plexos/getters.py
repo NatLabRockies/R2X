@@ -1682,16 +1682,16 @@ def get_3w_transformer_susceptance(
     return Ok(float(b))
 
 
-def _convert_3w_impedance(
-    value: float, winding_base: float, context: PluginContext
+def _convert_transformer_impedance(
+    value: float | None, winding_base: float | None, context: PluginContext[Any], winding_type: str
 ) -> Result[float, ValueError]:
     target_base = getattr(context.config, "plexos_mva_base", 100.0)
-    if not math.isfinite(winding_base) or winding_base <= 0:
-        return Err(ValueError(f"Invalid three-winding transformer base power: {winding_base}"))
+    if winding_base is None or not math.isfinite(winding_base) or winding_base <= 0:
+        return Err(ValueError(f"Invalid {winding_type}-winding transformer base power: {winding_base}"))
     if not math.isfinite(target_base) or target_base <= 0:
         return Err(ValueError(f"Invalid PLEXOS transmission MVA base: {target_base}"))
-    if not math.isfinite(value):
-        return Err(ValueError(f"Invalid three-winding transformer impedance: {value}"))
+    if value is None or not math.isfinite(value):
+        return Err(ValueError(f"Invalid {winding_type}-winding transformer impedance: {value}"))
     if target_base == winding_base:
         return Ok(value)
 
@@ -1701,7 +1701,7 @@ def _convert_3w_impedance(
     fraction = value_fraction * target_fraction / winding_fraction
     exponent = value_exponent + target_exponent - winding_exponent
     error = ValueError(
-        f"Three-winding transformer impedance {value!r} cannot be represented "
+        f"{winding_type.capitalize()}-winding transformer impedance {value!r} cannot be represented "
         f"on {target_base!r} MVA base (winding base {winding_base!r} MVA)"
     )
     try:
@@ -1711,6 +1711,26 @@ def _convert_3w_impedance(
     if not math.isfinite(converted) or (value != 0 and converted == 0):
         return Err(error)
     return Ok(converted)
+
+
+def _convert_3w_impedance(
+    value: float, winding_base: float, context: PluginContext
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(value, winding_base, context, "three")
+
+
+@getter
+def get_2w_transformer_resistance(
+    source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext[Any]
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(source_component.r, source_component.base_power, context, "two")
+
+
+@getter
+def get_2w_transformer_reactance(
+    source_component: Transformer2W | TapTransformer | PhaseShiftingTransformer, context: PluginContext[Any]
+) -> Result[float, ValueError]:
+    return _convert_transformer_impedance(source_component.x, source_component.base_power, context, "two")
 
 
 @getter

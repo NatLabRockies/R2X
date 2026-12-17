@@ -206,11 +206,11 @@
     "field_map": {
       "name": "name",
       "uuid": "uuid",
-      "category": "category",
-      "resistance": "r",
-      "reactance": "x"
+      "category": "category"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
       "rating": "get_transformer_rating",
       "susceptance": "get_transformer_susceptance"
@@ -227,13 +227,13 @@
     },
     "field_map": {
       "name": "name",
-      "reactance": "x",
-      "resistance": "r",
       "uuid": "uuid",
       "category": "category",
       "ac_tap_ratio": "tap"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
       "rating": "get_transformer_rating",
       "susceptance": "get_transformer_susceptance"
@@ -252,11 +252,11 @@
       "name": "name",
       "uuid": "uuid",
       "category": "category",
-      "reactance": "x",
-      "resistance": "r",
       "ac_tap_ratio": "tap"
     },
     "getters": {
+      "resistance": "get_2w_transformer_resistance",
+      "reactance": "get_2w_transformer_reactance",
       "units": "get_availability",
       "ac_fixed_shift_angle": "get_phase_shift_degrees",
       "rating": "get_transformer_rating",

@@ -25,6 +25,7 @@ from r2x_sienna.models import (
     PhaseShiftingTransformer,
     PhaseShiftingTransformer3W,
     TapTransformer,
+    Transformer2W,
     Transformer3W,
 )
 from r2x_sienna.units import get_magnitude
@@ -33,7 +34,7 @@ from r2x_core import PluginContext, Rule, System, apply_rules_to_context, expose
 from r2x_core.rules import AllOfFilter, GetterFilter
 from r2x_sienna_to_plexos.plugin_config import SiennaToPlexosConfig
 
-from .getters import _convert_3w_impedance, should_translate_generator
+from .getters import _convert_3w_impedance, _convert_transformer_impedance, should_translate_generator
 from .getters_mappings import SOURCE_GENERATOR_TYPES
 from .getters_utils import (
     ensure_battery_node_memberships,
@@ -66,6 +67,24 @@ def _validate_two_winding_taps(system: System) -> None:
             math.degrees(transformer.α)
         ):
             raise ValueError(f"Transformer {transformer.name!r} has invalid phase angle={transformer.α!r}")
+
+
+def _validate_two_winding_impedances(system: System, context: PluginContext[Any]) -> None:
+    for transformer in system.get_components(Transformer2W, TapTransformer, PhaseShiftingTransformer):
+        base = transformer.base_power
+        if base is None or not math.isfinite(base) or base <= 0:
+            raise ValueError(
+                f"Two-winding transformer {transformer.name!r} has invalid base_power={base!r}; "
+                "the transformer base must be finite and positive"
+            )
+        for field in ("r", "x"):
+            value = getattr(transformer, field)
+            result = _convert_transformer_impedance(value, base, context, "two")
+            if result.is_err():
+                raise ValueError(
+                    f"Two-winding transformer {transformer.name!r} has invalid {field}={value!r}: "
+                    f"{result.err()}"
+                )
 
 
 def _warn_unexported_line_shunt_conductance(system: System) -> None:
@@ -150,6 +169,7 @@ def sienna_to_plexos(system: System, config: SiennaToPlexosConfig) -> System:
     """
     context = PluginContext(source_system=system, config=config)
     _validate_two_winding_taps(system)
+    _validate_two_winding_impedances(system, context)
     _validate_three_winding_transformers(system, context)
     _warn_unexported_line_shunt_conductance(system)
     rules_path = files("r2x_sienna_to_plexos.config") / "rules.json"

@@ -68,7 +68,7 @@ flowchart LR
 | `LoadZone` | `PLEXOSZone` | `name`, `uuid`, `category` | `units` |
 | `Line` / `MonitoredLine` | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance`, `uuid` | `losses`, `flow_limits`, `wheeling_charges`, `units` |
 | HVDC line variants | `PLEXOSLine` | `name`, `category`, `resistance`/`reactance` where available, `uuid` | `losses`, `flow_limits`, `units` |
-| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `uuid` | `resistance`/`reactance` for three-winding transformers, `rating`, `susceptance`, `units` |
+| Transformer variants | `PLEXOSTransformer` | `name`/`category`, `uuid` | `resistance`/`reactance`, `rating`, `susceptance`, `units` |
 
 Three-winding transformer rules repeat the source class with different winding
 membership targets. The exporter helpers add the required PLEXOS memberships
@@ -95,8 +95,9 @@ independently validated.
 PLEXOS line export does not preserve Sienna's per-end shunt conductance.
 Translation warns when a line has nonzero shunt conductance.
 
-Three-winding resistance and reactance are converted from each winding's Sienna
-device MVA base to `plexos_mva_base` (100 MVA by default). Set this translation
+Two-winding resistance and reactance are converted from the transformer's Sienna
+device MVA base to `plexos_mva_base` (100 MVA by default); three-winding values
+are converted from each winding's device base. Set this translation
 option to the same value as the PLEXOS transmission MVA Base in the exporter
 simulation configuration. AC line impedances are copied unchanged, so rebase
 them before export if they are not already on that base.
@@ -108,7 +109,9 @@ device bases. Converting those legs to the PLEXOS base preserves their pairwise 
 Before translation, all three winding bases must be finite and positive and
 all winding impedances must be finite. Otherwise translation raises an error
 identifying the transformer and invalid field instead of returning partial windings.
-Conversions that overflow or underflow to zero also fail before translation.
+Two-winding transformers likewise require a finite, positive `base_power` and
+finite `r` and `x`. Conversions that overflow or underflow to zero fail before
+translation for both transformer types.
 
 ## Generator Properties
 

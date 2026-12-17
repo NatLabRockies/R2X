@@ -29,5 +29,5 @@ class SiennaToPlexosConfig(PluginConfig):
         default=100.0,
         gt=0,
         allow_inf_nan=False,
-        description="PLEXOS transmission MVA base used for three-winding transformer impedances.",
+        description="PLEXOS transmission MVA base used for transformer impedances.",
     )

@@ -253,6 +253,82 @@ def test_two_winding_tap_and_phase_are_translated(angle):
     assert phase.ac_fixed_shift_angle == pytest.approx(math.degrees(angle))
 
 
+@pytest.mark.parametrize("transformer_type", [Transformer2W, TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize(
+    ("source_base", "target_base", "expected"),
+    [(200.0, 100.0, (0.01, 0.05)), (100.0, 100.0, (0.02, 0.1)), (50.0, 200.0, (0.08, 0.4))],
+)
+def test_two_winding_impedances_use_plexos_base(transformer_type, source_base, target_base, expected):
+    source = _build_source_system()
+    transformer = transformer_type.example().model_copy(
+        update={
+            "name": "TWO-WINDING",
+            "arc": source.get_component(Line, "Line-1-2").arc,
+            "base_power": source_base,
+            "r": 0.02,
+            "x": 0.1,
+        }
+    )
+    source.add_component(transformer)
+
+    target = sienna_to_plexos(source, config=SiennaToPlexosConfig(plexos_mva_base=target_base))
+
+    translated = target.get_component(PLEXOSTransformer, "TWO-WINDING")
+    assert translated.resistance == pytest.approx(expected[0])
+    assert translated.reactance == pytest.approx(expected[1])
+    assert (transformer.r, transformer.x) == (0.02, 0.1)
+
+
+@pytest.mark.parametrize("transformer_type", [Transformer2W, TapTransformer, PhaseShiftingTransformer])
+@pytest.mark.parametrize("base", [None, 0.0, -1.0, float("nan"), float("inf")])
+def test_invalid_two_winding_base_fails_before_translation(transformer_type, base, monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        transformer_type.example().model_copy(
+            update={"name": "INVALID", "arc": source.get_component(Line, "Line-1-2").arc, "base_power": base}
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=r"INVALID.*base_power"):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+@pytest.mark.parametrize("field", ["r", "x"])
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), 1e308])
+def test_invalid_two_winding_impedance_fails_before_translation(field, value, monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={
+                "name": "INVALID",
+                "arc": source.get_component(Line, "Line-1-2").arc,
+                "base_power": 1.0,
+                field: value,
+            }
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=rf"INVALID.*{field}="):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
+def test_underflowing_two_winding_impedance_fails_before_translation(monkeypatch):
+    source = _build_source_system()
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={
+                "name": "INVALID",
+                "arc": source.get_component(Line, "Line-1-2").arc,
+                "base_power": 1e300,
+                "r": 1e-300,
+            }
+        )
+    )
+    monkeypatch.setattr(translation_module, "apply_rules_to_context", lambda *_args: pytest.fail("rules ran"))
+    with pytest.raises(ValueError, match=r"INVALID.*r="):
+        sienna_to_plexos(source, config=SiennaToPlexosConfig())
+
+
 @pytest.mark.parametrize("transformer_type", [TapTransformer, PhaseShiftingTransformer])
 @pytest.mark.parametrize("tap", [0.0, float("nan"), float("inf")])
 def test_invalid_two_winding_tap_fails_before_translation(transformer_type, tap):
@@ -713,10 +789,27 @@ def test_sienna_to_plexos_writes_transformer_tap_and_phase_to_xml(tmp_path):
 
     source = _build_source_system()
     arc = source.get_component(Line, "Line-1-2").arc
-    source.add_component(TapTransformer.example().model_copy(update={"name": "TAP", "arc": arc, "tap": 1.07}))
+    source.add_component(
+        Transformer2W.example().model_copy(
+            update={"name": "SIMPLE", "arc": arc, "base_power": 200.0, "r": 0.02, "x": 0.1}
+        )
+    )
+    source.add_component(
+        TapTransformer.example().model_copy(
+            update={"name": "TAP", "arc": arc, "tap": 1.07, "base_power": 200.0, "r": 0.02, "x": 0.1}
+        )
+    )
     source.add_component(
         PhaseShiftingTransformer.example().model_copy(
-            update={"name": "PHASE", "arc": arc, "tap": 0.92, chr(0x03B1): -0.25}
+            update={
+                "name": "PHASE",
+                "arc": arc,
+                "tap": 0.92,
+                chr(0x03B1): -0.25,
+                "base_power": 50.0,
+                "r": 0.02,
+                "x": 0.1,
+            }
         )
     )
     target = sienna_to_plexos(source, config=SiennaToPlexosConfig())
@@ -739,7 +832,8 @@ def test_sienna_to_plexos_writes_transformer_tap_and_phase_to_xml(tmp_path):
     names = {
         prop.findtext("p:property_id", namespaces=ns): prop.findtext("p:name", namespaces=ns)
         for prop in root.findall("p:t_property", ns)
-        if prop.findtext("p:name", namespaces=ns) in {"AC Tap Ratio", "AC Fixed Shift Angle"}
+        if prop.findtext("p:name", namespaces=ns)
+        in {"AC Tap Ratio", "AC Fixed Shift Angle", "Resistance", "Reactance"}
     }
     properties = {
         (memberships[data.findtext("p:membership_id", namespaces=ns)], names[prop_id]): float(
@@ -748,11 +842,16 @@ def test_sienna_to_plexos_writes_transformer_tap_and_phase_to_xml(tmp_path):
         for data in root.findall("p:t_data", ns)
         if (prop_id := data.findtext("p:property_id", namespaces=ns)) in names
         and data.findtext("p:membership_id", namespaces=ns) in memberships
-        and memberships[data.findtext("p:membership_id", namespaces=ns)] in {"TAP", "PHASE"}
+        and memberships[data.findtext("p:membership_id", namespaces=ns)] in {"SIMPLE", "TAP", "PHASE"}
     }
     assert properties[("TAP", "AC Tap Ratio")] == pytest.approx(1.07)
     assert properties[("PHASE", "AC Tap Ratio")] == pytest.approx(0.92)
     assert properties[("PHASE", "AC Fixed Shift Angle")] == pytest.approx(math.degrees(-0.25))
+    for name in ("SIMPLE", "TAP"):
+        assert properties[(name, "Resistance")] == pytest.approx(0.01)
+        assert properties[(name, "Reactance")] == pytest.approx(0.05)
+    assert properties[("PHASE", "Resistance")] == pytest.approx(0.04)
+    assert properties[("PHASE", "Reactance")] == pytest.approx(0.2)
 
     reverse_script = """
 import sys
@@ -761,7 +860,7 @@ from r2x_core import DataFile, DataStore, PluginContext
 from r2x_plexos import PLEXOSConfig, PLEXOSParser
 from r2x_plexos_to_sienna.plugin_config import PlexosToSiennaConfig
 from r2x_plexos_to_sienna.translation import plexos_to_sienna
-from r2x_sienna.models import TapTransformer, PhaseShiftingTransformer
+from r2x_sienna.models import Transformer2W, TapTransformer, PhaseShiftingTransformer
 
 folder = Path(sys.argv[1])
 store = DataStore(path=folder)
@@ -772,9 +871,14 @@ parsed = PLEXOSParser.from_context(PluginContext(config=config, store=store)).ru
 result = plexos_to_sienna(parsed, PlexosToSiennaConfig())
 tap = result.get_component(TapTransformer, "TAP")
 phase = result.get_component(PhaseShiftingTransformer, "PHASE")
+simple = result.get_component(Transformer2W, "SIMPLE")
 assert abs(tap.tap - 1.07) < 1e-12
 assert abs(phase.tap - 0.92) < 1e-12
 assert abs(getattr(phase, chr(0x03B1)) - (-0.25)) < 1e-12
+for transformer, r, x in ((simple, 0.01, 0.05), (tap, 0.01, 0.05), (phase, 0.04, 0.2)):
+    assert transformer.base_power == 100.0
+    assert abs(transformer.r - r) < 1e-12
+    assert abs(transformer.x - x) < 1e-12
 """
     subprocess.run([sys.executable, "-c", reverse_script, str(tmp_path)], check=True, capture_output=True)
 
