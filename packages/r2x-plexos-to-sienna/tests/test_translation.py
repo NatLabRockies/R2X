@@ -719,6 +719,41 @@ def test_multi_node_region_load_is_distributed_by_load_participation_factor(monk
     assert len(series_ids) == 1
 
 
+@pytest.mark.parametrize(
+    ("third_lpf", "expected_shares"),
+    [
+        (None, {"NODE1": 0.6, "NODE2": 0.4}),
+        (1.0, {"NODE1": 0.3, "NODE2": 0.2, "NODE3": 0.5}),
+    ],
+)
+def test_multi_node_region_ignores_omitted_load_participation_factor(third_lpf, expected_shares):
+    source = _build_source_system()
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    region.load = 100.0
+    first_node = source.get_component(PLEXOSNode, "NODE1")
+    first_node.load_participation_factor = 0.6
+    second_node = PLEXOSNode(name="NODE2", voltage=115.0, load_participation_factor=0.4)
+    third_node_fields = {"load_participation_factor": third_lpf} if third_lpf is not None else {}
+    third_node = PLEXOSNode(name="NODE3", voltage=115.0, **third_node_fields)
+    for node in (second_node, third_node):
+        source.add_component(node)
+        membership = PLEXOSMembership(
+            collection=CollectionEnum.Region,
+            parent_object=node,
+            child_object=region,
+        )
+        source.add_supplemental_attribute(region, membership)
+        source.add_supplemental_attribute(node, membership)
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    loads = {load.name: load for load in result.get_components(PowerLoad)}
+    assert "REGION1" not in loads
+    assert set(loads) == set(expected_shares)
+    for name, share in expected_shares.items():
+        assert loads[name].active_power.magnitude * 100.0 == pytest.approx(100.0 * share)
+
+
 @pytest.mark.parametrize("fixed_values", ([10.0, 20.0], [0.0, 0.0]))
 def test_multi_node_region_load_is_added_alongside_node_fixed_load(fixed_values):
     source = _build_source_system()

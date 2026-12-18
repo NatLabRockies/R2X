@@ -238,6 +238,10 @@ def _has_scalar_load(value: Any) -> bool:
     return value is not None and bool(_first_numeric(value))
 
 
+def _has_explicit_load_participation_factor(node: PLEXOSNode) -> bool:
+    return "load_participation_factor" in node.model_fields_set
+
+
 def _has_node_load(source_system: System, node: PLEXOSNode) -> bool:
     return (
         _has_scalar_load(node.load)
@@ -288,7 +292,7 @@ def prepare_load_rules(context: PluginContext) -> None:
         for name in node_names:
             node = nodes[name]
             lpf = node.load_participation_factor
-            if lpf is not None and _first_numeric(lpf) > 0:
+            if _has_explicit_load_participation_factor(node) and lpf is not None and _first_numeric(lpf) > 0:
                 distributed_nodes.add(name)
 
     retained_nodes = node_demand | distributed_nodes
@@ -839,7 +843,10 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         factors[next(iter(node_names))] = 1.0
     else:
         for name in sorted(node_names):
-            lpf = source_system.get_component(PLEXOSNode, name).load_participation_factor
+            node = source_system.get_component(PLEXOSNode, name)
+            if not _has_explicit_load_participation_factor(node):
+                continue
+            lpf = node.load_participation_factor
             value = 0.0 if lpf is None else _first_numeric(lpf)
             if value > 0.0:
                 factors[name] = value
