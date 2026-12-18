@@ -60,6 +60,7 @@ from .constants import (
     _PRIME_MOVER_KEYWORDS,
     P2S_DISTRIBUTED_NODE_LOADS_KEY,
     P2S_NODE_NUMBER_CACHE_KEY,
+    P2S_SYNTHETIC_SCALAR_LOADS_KEY,
     P2S_TS_PENDING_CACHE_KEY,
     PLEXOS_NUMBER_BASE,
 )
@@ -237,8 +238,16 @@ def _has_scalar_load(value: Any) -> bool:
     return value is not None and bool(_first_numeric(value))
 
 
+def _has_explicit_load_participation_factor(node: PLEXOSNode) -> bool:
+    return "load_participation_factor" in node.model_fields_set
+
+
 def _has_node_load(source_system: System, node: PLEXOSNode) -> bool:
-    return _has_scalar_load(node.load) or _has_load_profile(source_system, node)
+    return (
+        _has_scalar_load(node.load)
+        or _has_scalar_load(node.fixed_load)
+        or _has_load_profile(source_system, node)
+    )
 
 
 def _region_has_node_load(source_system: System, region: PLEXOSRegion) -> bool:
@@ -274,16 +283,17 @@ def prepare_load_rules(context: PluginContext) -> None:
     for region in regions:
         node_names = _get_region_node_names(source, region)
         has_demand = _has_scalar_load(region.load) or _has_load_profile(source, region)
-        if not has_demand or node_names & node_demand:
+        if not has_demand:
             continue
         if len(node_names) == 1:
-            retained_regions.add(region.name)
-        else:
-            for name in node_names:
-                node = nodes[name]
-                lpf = node.load_participation_factor
-                if lpf is not None and _first_numeric(lpf) > 0:
-                    distributed_nodes.add(name)
+            if not node_names & node_demand:
+                retained_regions.add(region.name)
+            continue
+        for name in node_names:
+            node = nodes[name]
+            lpf = node.load_participation_factor
+            if _has_explicit_load_participation_factor(node) and lpf is not None and _first_numeric(lpf) > 0:
+                distributed_nodes.add(name)
 
     retained_nodes = node_demand | distributed_nodes
     owners: dict[str, str] = {}
@@ -746,7 +756,7 @@ def normalize_reserve_requirement_time_series(context: PluginContext) -> None:
 
 
 def attach_constant_load_time_series(context: PluginContext) -> None:
-    """Represent scalar source demand on existing load timelines."""
+    """Represent scalar source demand on available load timelines."""
     system = context.target_system
     if context.source_system is None or system is None:
         return
@@ -763,6 +773,8 @@ def attach_constant_load_time_series(context: PluginContext) -> None:
             for metadata in context.source_system.list_time_series_metadata(source)
         ):
             profiled_loads.update(load.name for load in targets)
+    synthetic_scalar_loads = context.metadata.get(P2S_SYNTHETIC_SCALAR_LOADS_KEY, {})
+    scalar_loads.update((load.name, load) for load in synthetic_scalar_loads.values())
     loads = [load for name, load in scalar_loads.items() if name not in profiled_loads]
     if not loads:
         return
@@ -809,14 +821,7 @@ def prune_region_loads(context: PluginContext) -> None:
             continue
 
         if has_region_demand:
-            if has_node_demand:
-                logger.warning(
-                    "Skipping PLEXOS region load '{}' because node-level demand is present; "
-                    "using node loads to avoid duplicate demand",
-                    region.name,
-                )
-            else:
-                _distribute_region_load(context, region, node_names)
+            _distribute_region_load(context, region, node_names)
         load = _get_source_load(target_system, region)
         if load is not None:
             target_system.remove_component(load, cascade_down=False)
@@ -834,13 +839,19 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
 
     factors: dict[str, float] = {}
     negative = 0
-    for name in sorted(node_names):
-        lpf = source_system.get_component(PLEXOSNode, name).load_participation_factor
-        value = 0.0 if lpf is None else _first_numeric(lpf)
-        if value > 0.0:
-            factors[name] = value
-        elif value < 0.0:
-            negative += 1
+    if len(node_names) == 1:
+        factors[next(iter(node_names))] = 1.0
+    else:
+        for name in sorted(node_names):
+            node = source_system.get_component(PLEXOSNode, name)
+            if not _has_explicit_load_participation_factor(node):
+                continue
+            lpf = node.load_participation_factor
+            value = 0.0 if lpf is None else _first_numeric(lpf)
+            if value > 0.0:
+                factors[name] = value
+            elif value < 0.0:
+                negative += 1
 
     total = sum(factors.values())
     if total <= 0.0:
@@ -874,6 +885,7 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
     scalar_mw = 0.0 if region.load is None else _first_numeric(region.load)
     distributed: set[str] = context.metadata.setdefault(P2S_DISTRIBUTED_NODE_LOADS_KEY, set())
     shares: list[tuple[PowerLoad, float, float]] = []
+    existing_load_names: set[str] | None = None
     missing = 0
     for name, lpf in factors.items():
         node = source_system.get_component(PLEXOSNode, name)
@@ -881,6 +893,24 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         if load is None:
             missing += 1
             continue
+        is_synthetic_load = False
+        if _has_node_load(source_system, node):
+            share_load_name = f"{region.name}_{node.name}_region_load"
+            if existing_load_names is None:
+                existing_load_names = {existing.name for existing in target_system.get_components(PowerLoad)}
+            if share_load_name in existing_load_names:
+                raise ValueError(
+                    f"Cannot create regional load share {share_load_name!r}; "
+                    "a PowerLoad with that name already exists"
+                )
+            load = PowerLoad(
+                name=share_load_name,
+                bus=load.bus,
+                base_power=load.base_power,
+            )
+            target_system.add_component(load)
+            existing_load_names.add(share_load_name)
+            is_synthetic_load = True
         base_power = get_magnitude(load.base_power)
         if base_power is None or base_power <= 0.0:
             raise ValueError(f"Distributed load '{name}' requires a positive base power")
@@ -890,6 +920,8 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         load.max_active_power = ActivePower(scalar_pu, "MW")
         shares.append((load, share, base_power))
         distributed.add(name)
+        if is_synthetic_load and scalar_mw != 0.0:
+            context.metadata.setdefault(P2S_SYNTHETIC_SCALAR_LOADS_KEY, {})[load.uuid] = load
 
     for profile, features in profiles:
         if not isinstance(profile, SingleTimeSeries):
