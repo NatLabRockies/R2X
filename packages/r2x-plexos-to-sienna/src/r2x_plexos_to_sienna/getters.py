@@ -225,9 +225,11 @@ def get_node_load_bus(component: PLEXOSNode, context: PluginContext) -> Result[A
 
 @getter
 def get_node_load_active_power(component: PLEXOSNode, context: PluginContext) -> Result[float, Any]:
-    """Get node-level demand on the load device base."""
-    load = component.load
-    return Ok((0.0 if load is None else float(load)) / _get_node_load_base_power(component))
+    """Get node-level Load and Fixed Load demand on the load device base."""
+    load = (0.0 if component.load is None else float(component.load)) + (
+        0.0 if component.fixed_load is None else float(component.fixed_load)
+    )
+    return Ok(load / _get_node_load_base_power(component))
 
 
 @getter

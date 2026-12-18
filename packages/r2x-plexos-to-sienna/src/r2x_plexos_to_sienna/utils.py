@@ -239,7 +239,11 @@ def _has_scalar_load(value: Any) -> bool:
 
 
 def _has_node_load(source_system: System, node: PLEXOSNode) -> bool:
-    return _has_scalar_load(node.load) or _has_load_profile(source_system, node)
+    return (
+        _has_scalar_load(node.load)
+        or _has_scalar_load(node.fixed_load)
+        or _has_load_profile(source_system, node)
+    )
 
 
 def _region_has_node_load(source_system: System, region: PLEXOSRegion) -> bool:

@@ -776,6 +776,85 @@ def test_multi_node_region_load_is_added_alongside_node_fixed_load(fixed_values)
     )
 
 
+def test_scalar_node_fixed_load_is_added_to_regional_load():
+    source = _build_source_system()
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    region.load = 100.0
+    first_node = source.get_component(PLEXOSNode, "NODE1")
+    first_node.load_participation_factor = 0.6
+    first_node.fixed_load = 10.0
+    second_node = PLEXOSNode(name="NODE2", voltage=115.0, load_participation_factor=0.4)
+    source.add_component(second_node)
+    membership = PLEXOSMembership(
+        collection=CollectionEnum.Region,
+        parent_object=second_node,
+        child_object=region,
+    )
+    source.add_supplemental_attribute(region, membership)
+    source.add_supplemental_attribute(second_node, membership)
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    loads = list(result.get_components(PowerLoad))
+    node_loads = {load.name: load for load in loads if load.name in {"NODE1", "NODE2"}}
+    region_share_loads = [load for load in loads if load.name not in {"NODE1", "NODE2"}]
+    assert set(node_loads) == {"NODE1", "NODE2"}
+    assert len(region_share_loads) == 1
+    assert region_share_loads[0].bus.name == "NODE1"
+    assert node_loads["NODE1"].active_power.magnitude * 100.0 == pytest.approx(10.0)
+    assert region_share_loads[0].active_power.magnitude * 100.0 == pytest.approx(60.0)
+    assert node_loads["NODE2"].active_power.magnitude * 100.0 == pytest.approx(40.0)
+    assert (
+        node_loads["NODE1"].active_power.magnitude + region_share_loads[0].active_power.magnitude
+    ) * 100.0 == pytest.approx(70.0)
+
+
+def test_scalar_node_fixed_load_is_added_to_regional_profile():
+    source = _build_source_system()
+    region = source.get_component(PLEXOSRegion, "REGION1")
+    region.load = 0.0
+    first_node = source.get_component(PLEXOSNode, "NODE1")
+    first_node.load_participation_factor = 0.6
+    first_node.fixed_load = 10.0
+    second_node = PLEXOSNode(name="NODE2", voltage=115.0, load_participation_factor=0.4)
+    source.add_component(second_node)
+    membership = PLEXOSMembership(
+        collection=CollectionEnum.Region,
+        parent_object=second_node,
+        child_object=region,
+    )
+    source.add_supplemental_attribute(region, membership)
+    source.add_supplemental_attribute(second_node, membership)
+    source.add_time_series(
+        SingleTimeSeries(
+            name="load",
+            data=np.array([100.0, 200.0]),
+            resolution=timedelta(hours=1),
+            initial_timestamp=datetime(2026, 1, 1),
+        ),
+        region,
+    )
+
+    result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
+
+    loads = list(result.get_components(PowerLoad))
+    node_loads = {load.name: load for load in loads if load.name in {"NODE1", "NODE2"}}
+    region_share_loads = [load for load in loads if load.name not in {"NODE1", "NODE2"}]
+    assert len(region_share_loads) == 1
+    assert region_share_loads[0].bus.name == "NODE1"
+
+    def profile_mw(load):
+        profile = result.get_time_series(load, name="max_active_power")
+        return profile.data * load.max_active_power.magnitude * 100.0
+
+    np.testing.assert_allclose(profile_mw(node_loads["NODE1"]), [10.0, 10.0])
+    np.testing.assert_allclose(profile_mw(region_share_loads[0]), [60.0, 120.0])
+    np.testing.assert_allclose(profile_mw(node_loads["NODE2"]), [40.0, 80.0])
+    np.testing.assert_allclose(
+        profile_mw(node_loads["NODE1"]) + profile_mw(region_share_loads[0]), [70.0, 130.0]
+    )
+
+
 def test_scalar_region_share_gets_constant_profile_with_node_fixed_load():
     source = _build_source_system()
     region = source.get_component(PLEXOSRegion, "REGION1")
