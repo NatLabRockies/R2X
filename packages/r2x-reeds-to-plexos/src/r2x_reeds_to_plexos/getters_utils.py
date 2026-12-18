@@ -13,11 +13,13 @@ from infrasys import NonSequentialTimeSeries, SingleTimeSeries
 from loguru import logger
 from plexosdb import CollectionEnum
 from r2x_plexos.models import (
+    PLEXOSBattery,
     PLEXOSGenerator,
     PLEXOSLine,
     PLEXOSMembership,
     PLEXOSNode,
     PLEXOSRegion,
+    PLEXOSReserve,
     PLEXOSStorage,
 )
 
@@ -99,9 +101,28 @@ def attach_region_load_time_series(context: PluginContext) -> None:
                 logger.debug("Attached demand time series {} to region {}", ts.name, region_name)
 
 
+def attach_reserve_memberships(context: PluginContext) -> None:
+    """Link translated generators and batteries to their assigned ReEDS reserves."""
+    system = context.target_system
+    if system is None:
+        return
+
+    reserves_by_name = {reserve.name: reserve for reserve in system.get_components(PLEXOSReserve)}
+    for provider_type, collection in (
+        (PLEXOSGenerator, CollectionEnum.Generators),
+        (PLEXOSBattery, CollectionEnum.Batteries),
+    ):
+        for provider in system.get_components(provider_type):
+            for name in (provider.ext or {}).get("reserves") or []:
+                reserve = reserves_by_name.get(name)
+                if reserve is None:
+                    logger.warning("Missing reserve {} for {}", name, provider.name)
+                    continue
+                _ensure_membership(system, reserve, provider, collection)
+
+
 def attach_reserve_time_series(context: PluginContext) -> None:
     """Attach only min_provision time series from ReEDSReserve to the translated PLEXOSReserve."""
-    from r2x_plexos.models import PLEXOSReserve
     from r2x_reeds.models.components import ReEDSReserve
 
     if context.source_system is None or context.target_system is None:

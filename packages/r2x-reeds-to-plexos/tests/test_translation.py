@@ -11,6 +11,7 @@ from r2x_plexos.models import (
     PLEXOSGenerator,
     PLEXOSInterface,
     PLEXOSLine,
+    PLEXOSMembership,
     PLEXOSNode,
     PLEXOSReserve,
 )
@@ -158,6 +159,31 @@ def test_reeds_to_plexos_translates_reserve():
 
     reserves = list(result.get_components(PLEXOSReserve))
     assert any(r.name == "spin_up" for r in reserves)
+
+
+def test_reeds_to_plexos_preserves_assigned_reserve_memberships():
+    source = _build_source_system()
+    for product in (ReserveType.SPINNING, ReserveType.NON_SPINNING):
+        source.add_component(
+            ReEDSReserve(name=f"WECC_{product.value}", reserve_type=product, direction=ReserveDirection.UP)
+        )
+    wind = source.get_component(ReEDSVariableGenerator, "wind_p1")
+    wind.ext["reserves"] = ["WECC_NON_SPINNING", "WECC_SPINNING"]
+    source.get_component(ReEDSStorage, "battery_p1").ext["reserves"] = ["WECC_SPINNING"]
+
+    result = reeds_to_plexos(source, config=ReedsToPlexosConfig())
+
+    memberships = sorted(
+        (membership.parent_object.name, membership.child_object.name)
+        for membership in result.get_supplemental_attributes(PLEXOSMembership)
+        if isinstance(membership.parent_object, PLEXOSReserve)
+        and isinstance(membership.child_object, (PLEXOSGenerator, PLEXOSBattery))
+    )
+    assert memberships == [
+        ("WECC_NON_SPINNING", "wind_p1"),
+        ("WECC_SPINNING", "battery_p1"),
+        ("WECC_SPINNING", "wind_p1"),
+    ]
 
 
 def test_reeds_to_plexos_translates_interface():
