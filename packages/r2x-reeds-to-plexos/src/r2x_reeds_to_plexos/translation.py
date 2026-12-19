@@ -14,6 +14,7 @@ from .getters import prepare_generator_ramp_rates
 from .getters_utils import (
     attach_fuels_to_generators,
     attach_region_load_time_series,
+    attach_reserve_memberships,
     attach_reserve_time_series,
     attach_time_series_to_generators,
     attach_time_series_to_purchasers,
@@ -58,6 +59,7 @@ def reeds_to_plexos(system: System, config: ReedsToPlexosConfig) -> System:
     context.target_system = plexos_system
 
     apply_rules_to_context(context)
+    attach_reserve_memberships(context)
     attach_reserve_time_series(context)
     attach_time_series_to_generators(context)
     attach_region_load_time_series(context)
