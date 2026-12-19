@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/NatLabRockies/R2X/compare/r2x-reeds-to-plexos-v0.3.0...r2x-reeds-to-plexos-v0.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* convert ReEDS fom costs to PLEXOS per-kW units ([#385](https://github.com/NatLabRockies/R2X/issues/385)) ([8533465](https://github.com/NatLabRockies/R2X/commit/8533465db9017c882360d1d553c8ae7c21826f52))
+* preserve reserve memberships in ReEDS-to-PLEXOS translation ([#400](https://github.com/NatLabRockies/R2X/issues/400)) ([a053638](https://github.com/NatLabRockies/R2X/commit/a05363804d6ec79d67b146da31222dfd45ff863d))
+
 ## [0.3.0](https://github.com/NatLabRockies/R2X/compare/r2x-reeds-to-plexos-v0.2.1...r2x-reeds-to-plexos-v0.3.0) (2026-11-28)
 
 
