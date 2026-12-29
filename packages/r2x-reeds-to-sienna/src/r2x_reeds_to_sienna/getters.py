@@ -18,7 +18,7 @@ from r2x_sienna.models.costs import (
 )
 from r2x_sienna.models.enums import ACBusTypes, PrimeMoversType, StorageTechs, ThermalFuels
 from r2x_sienna.models.named_tuples import FromTo_ToFrom, InputOutput, MinMax, TurbinePump, UpDown
-from r2x_sienna.units import ureg
+from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower, ureg
 
 from r2x_core import Err, Ok, Result
 from r2x_core.getters import getter
@@ -516,12 +516,12 @@ def get_hydro_prime_mover(
 
 
 @getter
-def get_load_base_power(component: ReEDSDemand, context: PluginContext) -> Result[float | int, ValueError]:
-    """Use peak demand in MW as the load device base power."""
+def get_load_base_power(component: ReEDSDemand, context: PluginContext) -> Result[ApparentPower, ValueError]:
+    """Use peak demand as an explicit MVA device base."""
     demand = float(getattr(component, "max_active_power", 0.0) or 0.0)
     if demand > 0.0:
-        return _ok_num(demand)
-    return _ok_num(_system_base_power(context))
+        return Ok(ApparentPower(demand, "MVA"))
+    return Ok(ApparentPower(_system_base_power(context), "MVA"))
 
 
 @getter
@@ -926,20 +926,26 @@ def bustype_default(component: ReEDSRegion, context: PluginContext) -> Result[AC
 @getter
 def demand_max_active_power(
     component: ReEDSDemand, context: PluginContext
-) -> Result[float | int, ValueError]:
-    """Return maximum demand on the load device base."""
+) -> Result[ActivePower, ValueError]:
+    """Return maximum demand as a physical MW quantity."""
     demand = float(getattr(component, "max_active_power", 0.0) or 0.0)
-    if demand > 0.0:
-        return _ok_num(_to_device_base(demand, demand))
-    return _ok_num(0.0)
+    return Ok(ActivePower(max(demand, 0.0), "MW"))
+
+
+@getter
+def demand_reactive_power(
+    component: ReEDSDemand, context: PluginContext
+) -> Result[ReactivePower, ValueError]:
+    """Return reactive demand as a physical MVAr quantity."""
+    return Ok(ReactivePower(0.0, "Mvar"))
 
 
 @getter
 def demand_max_reactive_power(
     component: ReEDSDemand, context: PluginContext
-) -> Result[float | int, ValueError]:
-    """Return zero reactive power."""
-    return _ok_num(0.0)
+) -> Result[ReactivePower, ValueError]:
+    """Return zero reactive power as a physical MVAr quantity."""
+    return Ok(ReactivePower(0.0, "Mvar"))
 
 
 @getter
