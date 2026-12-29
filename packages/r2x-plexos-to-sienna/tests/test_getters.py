@@ -52,7 +52,7 @@ from r2x_sienna.models.enums import (
     ThermalFuels,
 )
 from r2x_sienna.models.named_tuples import MinMax
-from r2x_sienna.units import Voltage
+from r2x_sienna.units import ReactivePower, Voltage
 
 from r2x_core import DataStore, PluginConfig, PluginContext, Result, System
 
@@ -465,11 +465,27 @@ def test_region_getters(tmp_path) -> None:
     assert getters.get_region_load_response(region, context).unwrap() == 0.0
 
     # Load getters
-    assert getters.get_load_active_power(region, context).unwrap() == 3.0
-    assert getters.get_load_reactive_power(region, context).unwrap() == 0.0
-    assert getters.get_load_base_power(region, context).unwrap() == 100.0
-    assert getters.get_load_max_active_power(region, context).unwrap() == 3.0
-    assert getters.get_load_max_reactive_power(region, context).unwrap() == 0.0
+    assert getters.get_load_active_power(region, context).unwrap().to("MW").magnitude == 300.0
+    assert getters.get_load_reactive_power(region, context).unwrap().to("Mvar").magnitude == 0.0
+    assert getters.get_load_base_power(region, context).unwrap().to("MVA").magnitude == 100.0
+    assert getters.get_load_max_active_power(region, context).unwrap().to("MW").magnitude == 300.0
+    assert getters.get_load_max_reactive_power(region, context).unwrap().to("Mvar").magnitude == 0.0
+
+
+def test_load_reactive_power_getters_return_physical_mvar(tmp_path) -> None:
+    context = make_context(tmp_path)
+    region = types.SimpleNamespace(reactive_power=8.0, max_reactive_power=12.0)
+    purchaser = types.SimpleNamespace(reactive_power=5.0, max_reactive_power=10.0)
+
+    for result, expected in (
+        (getters.get_load_reactive_power(region, context), 8.0),
+        (getters.get_load_max_reactive_power(region, context), 12.0),
+        (getters.get_purchaser_reactive_power(purchaser, context), 5.0),
+        (getters.get_purchaser_max_reactive_power(purchaser, context), 10.0),
+    ):
+        value = result.unwrap()
+        assert isinstance(value, ReactivePower)
+        assert value.to("Mvar").magnitude == pytest.approx(expected)
 
 
 def test_region_load_getters_default_missing_load_to_zero(tmp_path) -> None:
@@ -479,8 +495,8 @@ def test_region_load_getters_default_missing_load_to_zero(tmp_path) -> None:
     context.target_system = System(name="target")
     region = PLEXOSRegion.model_construct(name="REGION1", load=None)
 
-    assert getters.get_load_active_power(region, context).unwrap() == 0.0
-    assert getters.get_load_max_active_power(region, context).unwrap() == 0.0
+    assert getters.get_load_active_power(region, context).unwrap().to("MW").magnitude == 0.0
+    assert getters.get_load_max_active_power(region, context).unwrap().to("MW").magnitude == 0.0
 
 
 def test_prune_region_loads_accepts_missing_region_load(tmp_path) -> None:

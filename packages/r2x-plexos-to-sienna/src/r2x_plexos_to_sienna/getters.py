@@ -56,6 +56,7 @@ from r2x_sienna.models.named_tuples import (
     TurbinePump,
     UpDown,
 )
+from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower
 
 from r2x_core import Ok, PluginContext, Result
 from r2x_core.getters import getter
@@ -129,9 +130,11 @@ def get_purchaser_bus(component: PLEXOSPurchaser, context: PluginContext) -> Res
 
 
 @getter
-def get_purchaser_active_power(component: PLEXOSPurchaser, context: PluginContext) -> Result[float, Any]:
-    """Get the purchaser's fixed demand on its device base."""
-    return Ok(float(component.fixed_load) / _get_purchaser_base_power(component))
+def get_purchaser_active_power(
+    component: PLEXOSPurchaser, context: PluginContext
+) -> Result[ActivePower, Any]:
+    """Get the purchaser's fixed demand in physical MW."""
+    return Ok(ActivePower(float(component.fixed_load), "MW"))
 
 
 @getter
@@ -141,26 +144,30 @@ def get_purchaser_available(component: PLEXOSPurchaser, context: PluginContext) 
 
 
 @getter
-def get_purchaser_max_active_power(component: PLEXOSPurchaser, context: PluginContext) -> Result[float, Any]:
-    """Get the maximum purchaser load on its device base."""
+def get_purchaser_max_active_power(
+    component: PLEXOSPurchaser, context: PluginContext
+) -> Result[ActivePower, Any]:
+    """Get the maximum purchaser load in physical MW."""
     maximum = max(component.max_load, component.fixed_load)
-    return Ok(float(maximum) / _get_purchaser_base_power(component))
+    return Ok(ActivePower(float(maximum), "MW"))
 
 
 @getter
-def get_purchaser_reactive_power(component: PLEXOSPurchaser, context: PluginContext) -> Result[float, Any]:
-    """Get the purchaser's reactive power, defaulting to zero."""
+def get_purchaser_reactive_power(
+    component: PLEXOSPurchaser, context: PluginContext
+) -> Result[ReactivePower, Any]:
+    """Get the purchaser's reactive power in physical MVAr, defaulting to zero."""
     value = float(getattr(component, "reactive_power", 0.0) or 0.0)
-    return Ok(value / _get_purchaser_base_power(component))
+    return Ok(ReactivePower(value, "Mvar"))
 
 
 @getter
 def get_purchaser_max_reactive_power(
     component: PLEXOSPurchaser, context: PluginContext
-) -> Result[float, Any]:
-    """Get the purchaser's maximum reactive power, defaulting to zero."""
+) -> Result[ReactivePower, Any]:
+    """Get the purchaser's maximum reactive power in physical MVAr, defaulting to zero."""
     value = float(getattr(component, "max_reactive_power", 0.0) or 0.0)
-    return Ok(value / _get_purchaser_base_power(component))
+    return Ok(ReactivePower(value, "Mvar"))
 
 
 def _get_purchaser_base_power(component: PLEXOSPurchaser) -> float:
@@ -168,50 +175,54 @@ def _get_purchaser_base_power(component: PLEXOSPurchaser) -> float:
 
 
 @getter
-def get_purchaser_base_power(component: PLEXOSPurchaser, context: PluginContext) -> Result[float, Any]:
-    """Get the purchaser's base power, defaulting to 100 MW."""
-    return Ok(_get_purchaser_base_power(component))
+def get_purchaser_base_power(
+    component: PLEXOSPurchaser, context: PluginContext
+) -> Result[ApparentPower, Any]:
+    """Get the purchaser's MVA device base, defaulting to 100 MVA."""
+    return Ok(ApparentPower(_get_purchaser_base_power(component), "MVA"))
 
 
 @getter
-def get_load_active_power(component: PLEXOSRegion, context: PluginContext) -> Result[float, Any]:
-    """Get regional demand on the load device base."""
-    return Ok(_get_load_active_power(component))
+def get_load_active_power(component: PLEXOSRegion, context: PluginContext) -> Result[ActivePower, Any]:
+    """Get regional demand as a physical MW quantity."""
+    return Ok(ActivePower(_get_load_active_power(component), "MW"))
 
 
 @getter
-def get_load_reactive_power(component: PLEXOSRegion, context: PluginContext) -> Result[float, Any]:
-    """Get the reactive power of load at the bus (if available)."""
-    value = float(getattr(component, "reactive_power", 0.0))
-    return Ok(value / _get_load_base_power(component))
+def get_load_reactive_power(component: PLEXOSRegion, context: PluginContext) -> Result[ReactivePower, Any]:
+    """Get the reactive power of load in physical MVAr (if available)."""
+    value = float(getattr(component, "reactive_power", 0.0) or 0.0)
+    return Ok(ReactivePower(value, "Mvar"))
 
 
 @getter
-def get_load_max_active_power(component: PLEXOSRegion, context: PluginContext) -> Result[float, Any]:
-    """Get the regional load peak on the device base."""
-    return Ok(_get_load_active_power(component))
+def get_load_max_active_power(component: PLEXOSRegion, context: PluginContext) -> Result[ActivePower, Any]:
+    """Get the regional load peak as a physical MW quantity."""
+    return Ok(ActivePower(_get_load_active_power(component), "MW"))
 
 
 @getter
-def get_load_max_reactive_power(component: PLEXOSRegion, context: PluginContext) -> Result[float, Any]:
-    """Get the maximum reactive power demand of the load at the bus (if available)."""
-    value = float(getattr(component, "max_reactive_power", 0.0))
-    return Ok(value / _get_load_base_power(component))
+def get_load_max_reactive_power(
+    component: PLEXOSRegion, context: PluginContext
+) -> Result[ReactivePower, Any]:
+    """Get maximum reactive power in physical MVAr (if available)."""
+    value = float(getattr(component, "max_reactive_power", 0.0) or 0.0)
+    return Ok(ReactivePower(value, "Mvar"))
 
 
 def _get_load_base_power(component: PLEXOSRegion) -> float:
-    return getattr(component, "base_power", 100.0)
+    return float(getattr(component, "base_power", None) or 100.0)
 
 
 def _get_load_active_power(component: PLEXOSRegion) -> float:
     load = component.load
-    return (0.0 if load is None else float(load)) / _get_load_base_power(component)
+    return 0.0 if load is None else float(load)
 
 
 @getter
-def get_load_base_power(component: PLEXOSRegion, context: PluginContext) -> Result[float, Any]:
-    """Get the base power of the load at the bus (if available)."""
-    return Ok(_get_load_base_power(component))
+def get_load_base_power(component: PLEXOSRegion, context: PluginContext) -> Result[ApparentPower, Any]:
+    """Get the MVA base power of the load at the bus (if available)."""
+    return Ok(ApparentPower(_get_load_base_power(component), "MVA"))
 
 
 @getter
@@ -224,18 +235,18 @@ def get_node_load_bus(component: PLEXOSNode, context: PluginContext) -> Result[A
 
 
 @getter
-def get_node_load_active_power(component: PLEXOSNode, context: PluginContext) -> Result[float, Any]:
-    """Get node-level Load and Fixed Load demand on the load device base."""
+def get_node_load_active_power(component: PLEXOSNode, context: PluginContext) -> Result[ActivePower, Any]:
+    """Get node-level Load and Fixed Load demand as a physical MW quantity."""
     load = (0.0 if component.load is None else float(component.load)) + (
         0.0 if component.fixed_load is None else float(component.fixed_load)
     )
-    return Ok(load / _get_node_load_base_power(component))
+    return Ok(ActivePower(load, "MW"))
 
 
 @getter
-def get_node_load_base_power(component: PLEXOSNode, context: PluginContext) -> Result[float, Any]:
-    """Get the node load base power, defaulting to 100 MW."""
-    return Ok(_get_node_load_base_power(component))
+def get_node_load_base_power(component: PLEXOSNode, context: PluginContext) -> Result[ApparentPower, Any]:
+    """Get the node's MVA device base, defaulting to 100 MVA."""
+    return Ok(ApparentPower(_get_node_load_base_power(component), "MVA"))
 
 
 def _get_node_load_base_power(component: PLEXOSNode) -> float:
