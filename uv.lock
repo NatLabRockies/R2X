@@ -1053,7 +1053,7 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-plexos", specifier = ">=0.4.1,<1.0.0" },
-    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=ml%2Ffix-powerload" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]
@@ -1100,13 +1100,13 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-reeds", specifier = ">=0.10.0,<1.0.0" },
-    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=ml%2Ffix-powerload" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]
 name = "r2x-sienna"
 version = "0.5.1"
-source = { git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=ml%2Ffix-powerload#a79a877612431077f984e7eacdf03f4d39da5f28" }
+source = { git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main#23e4e7dc205ea57c5ec21af141e0255a366c7b26" }
 dependencies = [
     { name = "r2x-core" },
 ]
@@ -1125,7 +1125,7 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-plexos", specifier = ">=0.4.1,<1.0.0" },
-    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=ml%2Ffix-powerload" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]
