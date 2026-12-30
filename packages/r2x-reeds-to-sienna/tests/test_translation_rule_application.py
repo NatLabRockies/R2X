@@ -347,6 +347,7 @@ def test_reeds_pumped_hydro_translates_to_turbine_and_reservoirs(tmp_path) -> No
 def test_reeds_demand_translates_to_power_load(tmp_path) -> None:
     from r2x_reeds.models import ReEDSDemand, ReEDSRegion
     from r2x_sienna.models import PowerLoad
+    from r2x_sienna.units import ReactivePower
 
     context, rules = make_context_and_rules(tmp_path)
     context.source_system = System(name="source", auto_add_composed_components=True)
@@ -370,8 +371,12 @@ def test_reeds_demand_translates_to_power_load(tmp_path) -> None:
 
     load = loads[0]
     assert load.name == "LOAD1"
-    assert load.max_active_power.magnitude == 1.0
-    assert load.base_power.magnitude == 500.0
+    assert load.max_active_power.to("MW").magnitude == 500.0
+    assert isinstance(load.reactive_power, ReactivePower)
+    assert load.reactive_power.to("Mvar").magnitude == 0.0
+    assert isinstance(load.max_reactive_power, ReactivePower)
+    assert load.max_reactive_power.to("Mvar").magnitude == 0.0
+    assert load.base_power.to("MVA").magnitude == 500.0
 
 
 def test_reeds_interface_translates_to_area_interchange(tmp_path) -> None:

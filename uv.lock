@@ -1053,7 +1053,7 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-plexos", specifier = ">=0.4.1,<1.0.0" },
-    { name = "r2x-sienna", specifier = ">=0.5.1,<1.0.0" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]
@@ -1100,19 +1100,15 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-reeds", specifier = ">=0.10.0,<1.0.0" },
-    { name = "r2x-sienna", specifier = ">=0.5.1,<1.0.0" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]
 name = "r2x-sienna"
 version = "0.5.1"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main#23e4e7dc205ea57c5ec21af141e0255a366c7b26" }
 dependencies = [
     { name = "r2x-core" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/a3/c4f4f17025bb0bdd338db4e40be81bf4090e9635218c1238a3acfd178d0f/r2x_sienna-0.5.1.tar.gz", hash = "sha256:354c86b3aa35d846b5f14782c6c421ae27cf45e1867366e443e8758dc4b357bb", size = 68699, upload-time = "2026-11-26T19:33:11.578Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/fd/04/e4519949ccbc9bcde85dd0612c710fe5280553cfa406f0d11fb831fad7f9/r2x_sienna-0.5.1-py3-none-any.whl", hash = "sha256:3e561254a315e460e4443e8012c9a535f3ca4027ee4891cfa085ba74e7a0b5d4", size = 75944, upload-time = "2026-11-26T19:33:10.145Z" },
 ]
 
 [[package]]
@@ -1129,7 +1125,7 @@ dependencies = [
 requires-dist = [
     { name = "r2x-core", specifier = ">=1.0.0,<2.0.0" },
     { name = "r2x-plexos", specifier = ">=0.4.1,<1.0.0" },
-    { name = "r2x-sienna", specifier = ">=0.5.1,<1.0.0" },
+    { name = "r2x-sienna", git = "https://github.com/NatLabRockies/r2x-sienna.git?rev=main" },
 ]
 
 [[package]]

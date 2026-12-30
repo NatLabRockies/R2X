@@ -39,6 +39,7 @@ from r2x_sienna.models.enums import (
     PrimeMoversType,
     ThermalFuels,
 )
+from r2x_sienna.units import ActivePower, ApparentPower
 from r2x_sienna_to_plexos import getters
 from sienna_to_plexos_test_utils import make_hydro_turbine, make_store
 
@@ -914,6 +915,18 @@ def test__get_load_mw_plain_float_max_active_power():
         max_active_power = 0.5
 
     assert getters._get_load_mw(Dummy()) == pytest.approx(50.0)
+
+
+def test__get_load_mw_does_not_rescale_physical_powerload_quantity():
+    load = PowerLoad.example().model_copy(
+        update={
+            "active_power": ActivePower(1000.0, "MW"),
+            "max_active_power": ActivePower(1000.0, "MW"),
+            "base_power": ApparentPower(100.0, "MVA"),
+        }
+    )
+
+    assert getters._get_load_mw(load) == pytest.approx(1000.0)
 
 
 def test__get_load_mw_constant_active_power_fallback():

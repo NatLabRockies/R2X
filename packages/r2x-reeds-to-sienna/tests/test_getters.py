@@ -23,7 +23,7 @@ from r2x_sienna.models import ACBus, Arc, Area
 from r2x_sienna.models.costs import ThermalGenerationCost
 from r2x_sienna.models.enums import ACBusTypes, PrimeMoversType, StorageTechs, ThermalFuels
 from r2x_sienna.models.named_tuples import MinMax
-from r2x_sienna.units import Voltage
+from r2x_sienna.units import ReactivePower, Voltage
 
 from r2x_core import DataStore, PluginConfig, PluginContext, System, UnitSystem
 
@@ -188,9 +188,11 @@ def test_basic_getters_return_values(tmp_path) -> None:
     assert getters.get_area_category(region, context).unwrap() == "region"
 
     # Test demand getters
-    assert getters.demand_max_active_power(demand, context).unwrap() == 1.0
-    assert getters.demand_max_reactive_power(demand, context).unwrap() == 0.0
-    assert getters.get_load_base_power(demand, context).unwrap() == 3.0
+    assert getters.demand_max_active_power(demand, context).unwrap().to("MW").magnitude == 3.0
+    reactive_power = getters.demand_max_reactive_power(demand, context).unwrap()
+    assert isinstance(reactive_power, ReactivePower)
+    assert reactive_power.to("Mvar").magnitude == 0.0
+    assert getters.get_load_base_power(demand, context).unwrap().to("MVA").magnitude == 3.0
 
     # Test transmission line getters
     assert getters.get_monitored_line_rating(line, context).unwrap() == 1.0

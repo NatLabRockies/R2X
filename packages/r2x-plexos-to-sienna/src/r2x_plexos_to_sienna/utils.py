@@ -458,17 +458,14 @@ def _attach_source_time_series_if_target_exists(source_component: Any, context: 
             data = source_ts.data
             normalization = None
             if load:
-                capacity = get_magnitude(target_component.max_active_power) * get_magnitude(
-                    target_component.base_power
-                )
+                capacity = get_magnitude(target_component.max_active_power)
                 if capacity <= 0 and np.any(data):
                     profile_peak = float(np.max(data))
-                    base_power = get_magnitude(target_component.base_power)
-                    if profile_peak <= 0 or base_power <= 0:
+                    if profile_peak <= 0:
                         raise ValueError(
                             f"Load profile requires a positive maximum for {target_component.name}"
                         )
-                    target_component.max_active_power = ActivePower(profile_peak / base_power, "MW")
+                    target_component.max_active_power = ActivePower(profile_peak, "MW")
                     capacity = profile_peak
                 normalization = NormalizationByValue(value=capacity or 1.0)
             hydro = isinstance(source_component, PLEXOSGenerator) and (
@@ -915,9 +912,9 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         if base_power is None or base_power <= 0.0:
             raise ValueError(f"Distributed load '{name}' requires a positive base power")
         share = lpf / total
-        scalar_pu = share * scalar_mw / base_power
-        load.active_power = ActivePower(scalar_pu, "MW")
-        load.max_active_power = ActivePower(scalar_pu, "MW")
+        scalar_share_mw = share * scalar_mw
+        load.active_power = ActivePower(scalar_share_mw, "MW")
+        load.max_active_power = ActivePower(scalar_share_mw, "MW")
         shares.append((load, share, base_power))
         distributed.add(name)
         if is_synthetic_load and scalar_mw != 0.0:
@@ -951,8 +948,8 @@ def _distribute_region_load(context: PluginContext, region: PLEXOSRegion, node_n
         for start in range(0, len(owners), _TIME_SERIES_OWNER_BATCH):
             batch = owners[start : start + _TIME_SERIES_OWNER_BATCH]
             target_system.add_time_series(region_profile, *(load for load, _, _ in batch), **features)
-        for load, share, base_power in owners:
-            load.max_active_power = ActivePower(share * peak / base_power, "MW")
+        for load, share, _base_power in owners:
+            load.max_active_power = ActivePower(share * peak, "MW")
             set_time_series_scaling_factor_multiplier(
                 target_system, load, "max_active_power", "get_max_active_power"
             )

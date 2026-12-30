@@ -458,17 +458,45 @@ def test_plexos_to_sienna_translates_region_to_area():
     assert areas[0].peak_active_power == 2.0
 
 
-def test_plexos_to_sienna_translates_region_to_load():
+def test_plexos_to_sienna_translates_region_to_load(tmp_path):
+    import json
+
+    from r2x_sienna import SiennaExporter, SiennaExporterConfig
+
+    from r2x_core import DataStore, PluginContext
+
     source = _build_source_system()
     result = plexos_to_sienna(source, config=PlexosToSiennaConfig())
 
     loads = list(result.get_components(PowerLoad))
     assert len(loads) >= 1
     load = next(ld for ld in loads if ld.name == "REGION1")
-    assert load.active_power.magnitude == 2.0
-    assert load.max_active_power.magnitude == 2.0
+    assert load.active_power.to("MW").magnitude == 200.0
+    assert load.max_active_power.to("MW").magnitude == 200.0
+    assert load.reactive_power.to("Mvar").magnitude == 0.0
+    assert load.max_reactive_power.to("Mvar").magnitude == 0.0
+    assert load.base_power.to("MVA").magnitude == 100.0
     assert load.bus is not None
     assert load.bus.name == "NODE1"
+
+    output = tmp_path / "plexos-load.json"
+    exporter = SiennaExporter()
+    exporter.ctx = PluginContext(
+        config=SiennaExporterConfig(output_path=str(output)),
+        system=result,
+        store=DataStore(path=output.parent),
+    )
+    assert exporter.on_export().is_ok()
+    component_data = next(
+        item
+        for item in json.loads(output.read_text())["data"]["components"]
+        if item.get("name") == "REGION1" and item["__metadata__"]["type"] == "PowerLoad"
+    )
+    assert component_data["active_power"] == pytest.approx(2.0)
+    assert component_data["max_active_power"] == pytest.approx(2.0)
+    assert component_data["reactive_power"] == pytest.approx(0.0)
+    assert component_data["max_reactive_power"] == pytest.approx(0.0)
+    assert component_data["base_power"] == pytest.approx(100.0)
 
 
 @pytest.mark.parametrize("demand_owner", ["region", "node"])
@@ -509,16 +537,16 @@ def test_same_named_region_and_node_keep_the_correct_load_profile(tmp_path, dema
     assert load.name == "REGION1"
     assert load.uuid == owner.uuid
     assert load.bus.name == "REGION1"
-    assert load.max_active_power.magnitude == pytest.approx(2.0)
+    assert load.max_active_power.to("MW").magnitude == pytest.approx(200.0)
     profile = loaded.get_time_series(load, name="max_active_power", scenario="base")
-    np.testing.assert_allclose(profile.data * load.max_active_power.magnitude * 100, [100.0, 200.0])
+    np.testing.assert_allclose(profile.data * load.max_active_power.to("MW").magnitude, [100.0, 200.0])
     if demand_owner == "node":
         assert len(loads) == 2
         region_share = next(candidate for candidate in loads if candidate.uuid != owner.uuid)
         assert region_share.bus.name == "REGION1"
         profile = loaded.get_time_series(region_share, name="max_active_power", scenario="base")
         np.testing.assert_allclose(
-            profile.data * region_share.max_active_power.magnitude * 100, [300.0, 400.0]
+            profile.data * region_share.max_active_power.to("MW").magnitude, [300.0, 400.0]
         )
     else:
         assert len(loads) == 1
@@ -554,7 +582,7 @@ def test_same_named_region_and_node_distribute_region_profile(tmp_path):
         assert load.bus.name == load.name
         profile = loaded.get_time_series(load, name="max_active_power")
         np.testing.assert_allclose(
-            profile.data * load.max_active_power.magnitude * 100, np.array([100.0, 200.0]) * share
+            profile.data * load.max_active_power.to("MW").magnitude, np.array([100.0, 200.0]) * share
         )
 
 
@@ -604,8 +632,8 @@ def test_load_selection_distinguishes_names_by_case():
     node_load = result.get_component(PowerLoad, "NODE1")
     region_share = next(load for load in loads if load is not node_load)
     assert len(loads) == 2
-    assert node_load.active_power.magnitude == pytest.approx(0.25)
-    assert region_share.active_power.magnitude == pytest.approx(2.0)
+    assert node_load.active_power.to("MW").magnitude == pytest.approx(25.0)
+    assert region_share.active_power.to("MW").magnitude == pytest.approx(200.0)
     assert region_share.bus.name == "NODE1"
 
 
@@ -669,7 +697,7 @@ def test_plexos_node_profiles_remain_on_each_bus_in_multi_node_region():
         load = loads[node.name]
         assert load.bus is not None
         assert load.bus.name == node.name
-        assert load.max_active_power.magnitude == pytest.approx(expected_peaks[node.name] / 100.0)
+        assert load.max_active_power.to("MW").magnitude == pytest.approx(expected_peaks[node.name])
         time_series = result.list_time_series(load, name="max_active_power")
         assert len(time_series) == 1
         np.testing.assert_allclose(time_series[0].data, [0.5, 1.0])
@@ -711,7 +739,7 @@ def test_multi_node_region_load_is_distributed_by_load_participation_factor(monk
     for name, share in {"NODE1": 0.25, "NODE2": 0.75}.items():
         load = loads[name]
         assert load.bus.name == name
-        assert load.max_active_power.magnitude == pytest.approx(200.0 * share / 100.0)
+        assert load.max_active_power.to("MW").magnitude == pytest.approx(200.0 * share)
         time_series = result.list_time_series(load, name="max_active_power")
         assert len(time_series) == 1
         np.testing.assert_allclose(time_series[0].data, [0.5, 1.0])
@@ -751,7 +779,7 @@ def test_multi_node_region_ignores_omitted_load_participation_factor(third_lpf, 
     assert "REGION1" not in loads
     assert set(loads) == set(expected_shares)
     for name, share in expected_shares.items():
-        assert loads[name].active_power.magnitude * 100.0 == pytest.approx(100.0 * share)
+        assert loads[name].active_power.to("MW").magnitude == pytest.approx(100.0 * share)
 
 
 @pytest.mark.parametrize("fixed_values", ([10.0, 20.0], [0.0, 0.0]))
@@ -800,7 +828,7 @@ def test_multi_node_region_load_is_added_alongside_node_fixed_load(fixed_values)
 
     def profile_mw(load):
         profile = result.get_time_series(load, name="max_active_power")
-        return profile.data * load.max_active_power.magnitude * 100.0
+        return profile.data * load.max_active_power.to("MW").magnitude
 
     np.testing.assert_allclose(profile_mw(node_loads["NODE1"]), fixed_values)
     np.testing.assert_allclose(profile_mw(node_loads["NODE2"]), [50.0, 100.0])
@@ -836,12 +864,12 @@ def test_scalar_node_fixed_load_is_added_to_regional_load():
     assert set(node_loads) == {"NODE1", "NODE2"}
     assert len(region_share_loads) == 1
     assert region_share_loads[0].bus.name == "NODE1"
-    assert node_loads["NODE1"].active_power.magnitude * 100.0 == pytest.approx(10.0)
-    assert region_share_loads[0].active_power.magnitude * 100.0 == pytest.approx(60.0)
-    assert node_loads["NODE2"].active_power.magnitude * 100.0 == pytest.approx(40.0)
+    assert node_loads["NODE1"].active_power.to("MW").magnitude == pytest.approx(10.0)
+    assert region_share_loads[0].active_power.to("MW").magnitude == pytest.approx(60.0)
+    assert node_loads["NODE2"].active_power.to("MW").magnitude == pytest.approx(40.0)
     assert (
         node_loads["NODE1"].active_power.magnitude + region_share_loads[0].active_power.magnitude
-    ) * 100.0 == pytest.approx(70.0)
+    ) == pytest.approx(70.0)
 
 
 def test_scalar_node_fixed_load_is_added_to_regional_profile():
@@ -880,7 +908,7 @@ def test_scalar_node_fixed_load_is_added_to_regional_profile():
 
     def profile_mw(load):
         profile = result.get_time_series(load, name="max_active_power")
-        return profile.data * load.max_active_power.magnitude * 100.0
+        return profile.data * load.max_active_power.to("MW").magnitude
 
     np.testing.assert_allclose(profile_mw(node_loads["NODE1"]), [10.0, 10.0])
     np.testing.assert_allclose(profile_mw(region_share_loads[0]), [60.0, 120.0])
@@ -926,7 +954,7 @@ def test_scalar_region_share_gets_constant_profile_with_node_fixed_load():
 
     def profile_mw(load):
         profile = result.get_time_series(load, name="max_active_power")
-        return profile.data * load.max_active_power.magnitude * 100.0
+        return profile.data * load.max_active_power.to("MW").magnitude
 
     np.testing.assert_allclose(profile_mw(node_loads["NODE1"]), [10.0, 20.0])
     np.testing.assert_allclose(profile_mw(node_loads["NODE2"]), [100.0, 100.0])
@@ -957,8 +985,8 @@ def test_multi_node_node_scalar_demand_without_region_demand():
 
     loads = {load.name: load for load in result.get_components(PowerLoad)}
     assert "REGION1" not in loads
-    assert loads["NODE1"].active_power.magnitude == pytest.approx(0.5)
-    assert loads["NODE2"].active_power.magnitude == pytest.approx(1.5)
+    assert loads["NODE1"].active_power.to("MW").magnitude == pytest.approx(50.0)
+    assert loads["NODE2"].active_power.to("MW").magnitude == pytest.approx(150.0)
     assert loads["NODE1"].bus.name == "NODE1"
     assert loads["NODE2"].bus.name == "NODE2"
 
@@ -975,10 +1003,10 @@ def test_single_node_region_scalar_demand_is_added_to_node_scalar_load():
     node_load = result.get_component(PowerLoad, "NODE1")
     region_share = next(load for load in loads if load is not node_load)
     assert len(loads) == 2
-    assert node_load.active_power.magnitude == pytest.approx(0.3)
-    assert node_load.max_active_power.magnitude == pytest.approx(0.3)
-    assert region_share.active_power.magnitude == pytest.approx(0.3)
-    assert region_share.max_active_power.magnitude == pytest.approx(0.3)
+    assert node_load.active_power.to("MW").magnitude == pytest.approx(30.0)
+    assert node_load.max_active_power.to("MW").magnitude == pytest.approx(30.0)
+    assert region_share.active_power.to("MW").magnitude == pytest.approx(30.0)
+    assert region_share.max_active_power.to("MW").magnitude == pytest.approx(30.0)
     assert region_share.bus.name == "NODE1"
 
 
@@ -1008,8 +1036,8 @@ def test_plexos_purchaser_translates_to_load_with_time_series():
 
     load = next(load for load in result.get_components(PowerLoad) if load.name == "PURCHASER1")
     assert load.available is True
-    assert load.active_power.magnitude == 0.75
-    assert load.max_active_power.magnitude == 1.0
+    assert load.active_power.to("MW").magnitude == 75.0
+    assert load.max_active_power.to("MW").magnitude == 100.0
     assert load.bus is not None
     assert load.bus.name == "NODE1"
     time_series = result.list_time_series(load, name="max_active_power")
@@ -1034,8 +1062,8 @@ def test_plexos_offline_purchaser_is_unavailable():
 
     load = next(load for load in result.get_components(PowerLoad) if load.name == "OFFLINE_PURCHASER")
     assert load.available is False
-    assert load.active_power.magnitude == 0.75
-    assert load.max_active_power.magnitude == 1.0
+    assert load.active_power.to("MW").magnitude == 75.0
+    assert load.max_active_power.to("MW").magnitude == 100.0
 
 
 def test_plexos_to_sienna_translates_generator():

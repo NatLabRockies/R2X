@@ -489,7 +489,7 @@
     "getters": {
       "bus": "get_bus_for_region",
       "active_power": "get_zero_active_power",
-      "reactive_power": "get_zero_reactive_power",
+      "reactive_power": "demand_reactive_power",
       "base_power": "get_load_base_power",
       "max_active_power": "demand_max_active_power",
       "max_reactive_power": "demand_max_reactive_power"
