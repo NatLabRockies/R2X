@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/NatLabRockies/R2X/compare/r2x-reeds-to-sienna-v0.2.3...r2x-reeds-to-sienna-v0.2.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* standardize PowerLoad units across R2X translators ([#402](https://github.com/NatLabRockies/R2X/issues/402)) ([a8ef350](https://github.com/NatLabRockies/R2X/commit/a8ef350e124278bc85978e03a4c2a6cf841366b6))
+
 ## [0.2.3](https://github.com/NatLabRockies/R2X/compare/r2x-reeds-to-sienna-v0.2.2...r2x-reeds-to-sienna-v0.2.3) (2026-11-28)
 
 
